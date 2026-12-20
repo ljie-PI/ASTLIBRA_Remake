@@ -1,8 +1,11 @@
 # 文档
 
-从 [2.5D 试玩制作计划](PLAN.md) 开始，查看试玩范围、制作顺序和验收目标。
+本项目重制《神之天平 Revision》的原有内容和玩法，通过 2.5D 画面表现改善美术。先从 [制作计划](PLAN.md) 了解试玩范围和制作顺序。
 
-- [原作参考与观察方法](REFERENCE.md) · [战斗规则与参数](COMBAT.md)
-- [装备、乌鸦、成长与配装路线](PROGRESSION.md)
-- [关卡地图与剧本](STAGE.md) · [美术及音频制作单](art/PRODUCTION.md)
-- [Godot 程序与测试](ENGINEERING.md) · [定帧生成记录](art/prompts.md)
+- [Steam 试玩说明与实况索引](REFERENCE.md) · [第一章中文解说](REFERENCE.md#第一章剧情试玩) · [战斗展示与菜单](REFERENCE.md#战斗体验版)
+- [战斗机制重制规范](COMBAT.md)
+- [装备、KARON 与成长系统](PROGRESSION.md)
+- [原作场景与剧情采集规范](STAGE.md)
+- [Godot 实现与对照验收](ENGINEERING.md)
+- [2.5D 美术生产规范](art/PRODUCTION.md)
+- [美术风格参考图记录](art/prompts.md)
