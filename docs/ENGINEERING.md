@@ -2,7 +2,7 @@
 
 [制作总览](PLAN.md) · [战斗调参](COMBAT.md) · [关卡事件](STAGE.md) · [配装规则](PROGRESSION.md) · [美术交付](art/PRODUCTION.md)
 
-项目骨架目前没有 `project.godot`、脚本或可运行测试。下列路径、接口和命令均是实现计划。Godot 4.7.2，GDScript，2D 物理与分层画面。先在 Linux 桌面跑通，1920 × 1080 逻辑画布等比缩放，60 Hz 物理步，目标 60 FPS。
+项目骨架目前没有 `project.godot`、脚本或可运行测试。下列路径、接口和命令均是实现计划。Godot 4.7.2，GDScript，2D 物理与分层画面。开发机可先在 Linux 桌面跑通，最终交付与实机验收以 Windows 桌面为准；1920 × 1080 逻辑画布等比缩放，60 Hz 物理步，目标 60 FPS。
 
 ## 项目边界
 
@@ -78,8 +78,8 @@ T1–T5 使用基础溪刃、布衣、圆盾，无天平与成长加成。T1–T
 | T6 | 先破 A，再打 E1，重复发送同一棘鼠的击败事件，分别在启用回响前后格挡 | A 不给熟练度，两只棘鼠让剑盾各到 2/2。回响未启用不回能，启用后每击只加 10 ST |
 | T7 | 死亡重试 10 次，包括有地波和顿帧时，从结算再开新局 | 狼和玩家各一个，无残留伤害。战前重试保留被动，从头清零。确认重试至可控不超过 2 秒 |
 | T8 | 从 S0 正常和快速各打一遍，跳过字幕与结尾，同步击破与受击 | 不穿藤墙，不锁死。只结算一次，回水、狼起身、重试入口均正确 |
-| T9 | 720p 与 1080p，左右移动、跳跃、全特效、静音，键盘和手柄各通一次 | 可识别三种小怪与狼战两阶段的预告，无露边与字幕缺字，无输入穿透，盾、剑尖、地波仍可见 |
-| T10 | 导出包在开发机冷启动，连续跑三轮含破防与回水 | 无编辑器依赖，记录机器和帧时间。1080p 目标 60 FPS，若第 95 百分位帧时间超过 18 ms，定位最慢段再减粒子或透明叠层 |
+| T9 | 在 Windows 目标设备上以 720p 与 1080p，左右移动、跳跃、全特效、静音，键盘和手柄各通一次 | 可识别三种小怪与狼战两阶段的预告，无露边与字幕缺字，无输入穿透，盾、剑尖、地波仍可见 |
+| T10 | Windows 导出包在目标设备冷启动，连续跑三轮含破防与回水 | 无编辑器依赖，记录 Windows 版本、机器和帧时间。1080p 目标 60 FPS，若第 95 百分位帧时间超过 18 ms，定位最慢段再减粒子或透明叠层 |
 
 ### 成长和场景联调
 
@@ -101,14 +101,14 @@ T11–T21 对应[装备与成长](PROGRESSION.md)。实际试玩要保留触发�
 
 ## 后续实现时的命令
 
-等入口和 `tests/run.gd` 就绪，在仓库根目录执行。脚本继承 `SceneTree`，失败退出码非零。最后一步需建立名为 `Linux` 的导出预设并安装匹配版本的导出模板。详见 [4.7 命令行](https://docs.godotengine.org/en/4.7/tutorials/editor/command_line_tutorial.html)和[导出说明](https://docs.godotengine.org/en/4.7/tutorials/export/exporting_projects.html)。
+等入口和 `tests/run.gd` 就绪，在仓库根目录执行。脚本继承 `SceneTree`，失败退出码非零。最后一步需建立名为 `Windows Desktop` 的导出预设并安装匹配版本的 Windows 导出模板。Linux 开发机可以完成无窗口检查与 Windows 交叉导出，但最终运行验收必须在 Windows 目标设备上执行。详见 [4.7 命令行](https://docs.godotengine.org/en/4.7/tutorials/editor/command_line_tutorial.html)和[导出说明](https://docs.godotengine.org/en/4.7/tutorials/export/exporting_projects.html)。
 
 ```bash
 godot --headless --path . --import
 godot --headless --path . --script res://tests/run.gd
 godot --headless --path . --quit-after 120
-mkdir -p build/linux
-godot --headless --path . --export-release Linux build/linux/duanliu.x86_64
+mkdir -p build/windows
+godot --headless --path . --export-release "Windows Desktop" build/windows/duanliu.exe
 ```
 
-无窗口启动只检查加载和启动错误。验收要另开导出包，核对素材来源清单、输入、音画同步、重试和结算。
+无窗口启动只检查加载和启动错误。验收要在 Windows 目标设备上另开导出包，核对素材来源清单、输入、音画同步、重试和结算。
