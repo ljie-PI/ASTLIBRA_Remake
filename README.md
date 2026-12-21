@@ -1,7 +1,3 @@
-<p align="center">
-  <img src="assets/images/astlibra.png" width="128" alt="ASTLIBRA Remake 项目图标">
-</p>
-
 <h1 align="center">ASTLIBRA Remake</h1>
 
 <p align="center">ASTLIBRA 重制项目仓库，用于管理项目源码、美术与音频素材及开发文档。</p>
