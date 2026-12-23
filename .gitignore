@@ -30,3 +30,13 @@ bin/
 obj/
 __pycache__/
 *.pyc
+
+# Godot 4
+.godot/
+*.translation
+exports/
+
+# Blender backups
+*.blend1
+*.blend2
+

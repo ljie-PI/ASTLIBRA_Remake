@@ -1,0 +1,18 @@
+[gd_scene load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://src/scenes/cave_greybox.gd" id="1_scene"]
+[ext_resource type="Script" path="res://src/presentation/camera_rig.gd" id="2_cam"]
+[ext_resource type="Script" path="res://src/presentation/presentation_3d.gd" id="3_pres"]
+[ext_resource type="Script" path="res://src/ui/debug_hud.gd" id="4_hud"]
+
+[node name="CaveGreybox" type="Node3D"]
+script = ExtResource("1_scene")
+
+[node name="CameraRig" type="Node3D" parent="."]
+script = ExtResource("2_cam")
+
+[node name="Presentation3D" type="Node3D" parent="."]
+script = ExtResource("3_pres")
+
+[node name="DebugHud" type="CanvasLayer" parent="."]
+script = ExtResource("4_hud")
