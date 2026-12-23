@@ -25,6 +25,8 @@ var max_shield: int = DebugTuning.DEBUG_PLAYER_MAX_SHIELD
 
 var weapon_id: String = "debug_sword_v1"
 var shield_id: String = "debug_shield_v1"
+var combo_count: int = 0
+var combo_timer: int = 0
 
 
 func reset(start_foot_pos: Vector3, start_facing_xz: Vector2 = Vector2(0.0, -1.0)) -> void:
@@ -45,6 +47,8 @@ func reset(start_foot_pos: Vector3, start_facing_xz: Vector2 = Vector2(0.0, -1.0
 	shield = max_shield
 	weapon_id = "debug_sword_v1"
 	shield_id = "debug_shield_v1"
+	combo_count = 0
+	combo_timer = 0
 
 
 func equip(slot: String, item_id: String, tick: int, tick_events: Array[CombatTypes.CombatEvent]) -> void:
@@ -64,6 +68,19 @@ func equip(slot: String, item_id: String, tick: int, tick_events: Array[CombatTy
 	))
 
 
+func toggle_debug_loadout(tick: int, tick_events: Array[CombatTypes.CombatEvent]) -> void:
+	var next_weapon: String = "debug_sword_v2" if weapon_id == "debug_sword_v1" else "debug_sword_v1"
+	var next_shield: String = "debug_shield_v2" if shield_id == "debug_shield_v1" else "debug_shield_v1"
+	equip("weapon", next_weapon, tick, tick_events)
+	equip("shield", next_shield, tick, tick_events)
+
+
+func register_combo_hit() -> int:
+	combo_count += 1
+	combo_timer = DebugTuning.DEBUG_COMBO_TIMEOUT_TICKS
+	return combo_count
+
+
 func step(
 	tick: int,
 	dt: float,
@@ -76,6 +93,11 @@ func step(
 	tick_events: Array[CombatTypes.CombatEvent],
 	spawn_projectile_cb: Callable
 ) -> void:
+	if combo_timer > 0:
+		combo_timer -= 1
+		if combo_timer == 0:
+			combo_count = 0
+
 	match action_state:
 		CombatTypes.ActionState.HITSTUN:
 			action_tick += 1
@@ -174,6 +196,9 @@ func _handle_free_state_input(
 	var move_xz: Vector2 = CoordinateSpace.screen_move_to_world_xz(input.move_screen_x, input.move_screen_y)
 	if move_xz != Vector2.ZERO and not input.guard_held:
 		facing_xz = move_xz
+
+	if input.swap_equip_pressed:
+		toggle_debug_loadout(tick, tick_events)
 
 	if input.skill_pressed and grounded:
 		if st >= DebugTuning.DEBUG_SKILL_ST_COST:
@@ -351,6 +376,8 @@ func apply_damage(tick: int, amount: int, source_id: String, tick_events: Array[
 	action_tick = 0
 	velocity.x = 0.0
 	velocity.z = 0.0
+	combo_count = 0
+	combo_timer = 0
 	tick_events.append(CombatTypes.CombatEvent.new(
 		tick,
 		"player_hit",
@@ -377,6 +404,7 @@ func snapshot() -> Dictionary:
 		"hp": hp,
 		"st": st,
 		"shield": shield,
+		"combo": combo_count,
 		"weapon_id": weapon_id,
 		"shield_id": shield_id,
 	}

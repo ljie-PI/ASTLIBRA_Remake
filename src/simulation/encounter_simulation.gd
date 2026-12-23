@@ -196,14 +196,90 @@ static func build_reference_replay() -> Array[CombatTypes.InputFrame]:
 	return frames
 
 
+static func build_break_punish_replay() -> Array[CombatTypes.InputFrame]:
+	## Deterministic 185-tick sequence verifying ASTLIBRA's core combat rhythm:
+	## Approach altar -> 3 melee hits (build ST + drain break gauge -> break_triggered,
+	## cancelling enemy telegraph) -> equipment swap -> ranged skill burst during BREAK (1.5x damage).
+	var frames: Array[CombatTypes.InputFrame] = []
+	for t: int in range(1, 186):
+		var mx: int = 0
+		var my: int = 0
+		var attack: bool = false
+		var skill: bool = false
+		var swap_equip: bool = false
+
+		if t <= 58:
+			mx = 1
+			my = -1
+		elif t == 62 or t == 90 or t == 118:
+			attack = true
+		elif t == 145:
+			swap_equip = true
+		elif t == 150:
+			skill = true
+
+		frames.append(CombatTypes.InputFrame.new(mx, my, false, attack, false, skill, swap_equip))
+	return frames
+
+
+static func build_break_recovery_replay() -> Array[CombatTypes.InputFrame]:
+	## Deterministic 400-tick sequence verifying natural break recovery when player holds off:
+	## 3 melee hits -> break_triggered -> 120-tick stun -> break_recovered -> dummy resumes telegraph & orb.
+	var frames: Array[CombatTypes.InputFrame] = []
+	for t: int in range(1, 401):
+		var mx: int = 0
+		var my: int = 0
+		var attack: bool = false
+
+		if t <= 58:
+			mx = 1
+			my = -1
+		elif t == 62 or t == 90 or t == 118:
+			attack = true
+
+		frames.append(CombatTypes.InputFrame.new(mx, my, false, attack, false, false, false))
+	return frames
+
+
+static func serialize_replay_frames(frames: Array[CombatTypes.InputFrame]) -> String:
+	var arr: Array = []
+	for frame: CombatTypes.InputFrame in frames:
+		arr.append(frame.to_dict())
+	return JSON.stringify({"schema": "astlibra_replay_v1", "fixed_fps": DebugTuning.FIXED_FPS, "frames": arr}, "\t")
+
+
+static func deserialize_replay_frames(json_text: String) -> Array[CombatTypes.InputFrame]:
+	var parsed: Variant = JSON.parse_string(json_text)
+	var out: Array[CombatTypes.InputFrame] = []
+	if typeof(parsed) != TYPE_DICTIONARY:
+		return out
+	var frame_list: Variant = parsed.get("frames", [])
+	if typeof(frame_list) != TYPE_ARRAY:
+		return out
+	for item: Variant in frame_list:
+		if typeof(item) == TYPE_DICTIONARY:
+			out.append(CombatTypes.InputFrame.from_dict(item))
+	return out
+
+
+static func compute_sha256_digest(digests: Array, events: Array) -> String:
+	var payload: String = JSON.stringify({"digests": digests, "events": events})
+	var ctx := HashingContext.new()
+	ctx.start(HashingContext.HASH_SHA256)
+	ctx.update(payload.to_utf8_buffer())
+	return ctx.finish().hex_encode()
+
+
 func run_replay(frames: Array[CombatTypes.InputFrame]) -> Dictionary:
 	reset()
 	var digests: Array = []
 	for frame: CombatTypes.InputFrame in frames:
 		step(frame)
 		digests.append(get_state_digest())
+	var events: Array = get_event_dicts()
 	return {
 		"final_state": get_state_digest(),
 		"digests": digests,
-		"events": get_event_dicts(),
+		"events": events,
+		"sha256": compute_sha256_digest(digests, events),
 	}

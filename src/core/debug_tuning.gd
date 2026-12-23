@@ -38,6 +38,7 @@ const DEBUG_ATTACK_HALF_ANGLE_DEG: float = 65.0
 const DEBUG_ATTACK_VERTICAL_TOLERANCE: float = 1.45
 const DEBUG_ATTACK_DAMAGE: int = 24
 const DEBUG_ATTACK_ST_GAIN: int = 30
+const DEBUG_ATTACK_BREAK_DAMAGE: int = 35
 
 ## Soft auto-aim assist for 45-degree melee & ranged skills.
 const DEBUG_AUTO_AIM_MELEE_RANGE: float = 3.4
@@ -53,17 +54,22 @@ const DEBUG_SKILL_PROJECTILE_SPEED: float = 11.5
 const DEBUG_SKILL_PROJECTILE_RADIUS: float = 0.36
 const DEBUG_SKILL_PROJECTILE_TTL_TICKS: int = 90
 const DEBUG_SKILL_DAMAGE: int = 55
+const DEBUG_SKILL_BREAK_DAMAGE: int = 45
 
-## Guard (wide 140-degree front sector) & hitstun.
+## Guard (wide 140-degree front sector), combo & hitstun.
 const DEBUG_GUARD_HALF_ANGLE_DEG: float = 70.0
 const DEBUG_GUARD_AUTO_FACE_RANGE: float = 9.0
 const DEBUG_GUARD_SHIELD_COST: int = 25
 const DEBUG_HITSTUN_TICKS: int = 14
+const DEBUG_COMBO_TIMEOUT_TICKS: int = 150
 
-## M1 greybox debug target (explicitly a debug test fixture, not an original ASTLIBRA enemy).
+## M1/M2 greybox debug target (explicitly a debug test fixture, not an original ASTLIBRA enemy).
 const DEBUG_DUMMY_RADIUS: float = 0.65
 const DEBUG_DUMMY_HEIGHT: float = 1.95
 const DEBUG_DUMMY_MAX_HP: int = 400
+const DEBUG_DUMMY_MAX_BREAK: int = 100
+const DEBUG_BREAK_DURATION_TICKS: int = 120
+const DEBUG_BREAK_DAMAGE_MULTIPLIER: float = 1.5
 const DEBUG_DUMMY_ATTACK_INTERVAL_TICKS: int = 140
 const DEBUG_DUMMY_TELEGRAPH_TICKS: int = 28
 const DEBUG_DUMMY_PROJECTILE_SPEED: float = 6.2

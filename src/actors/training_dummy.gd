@@ -11,6 +11,10 @@ var velocity: Vector3 = Vector3.ZERO
 var facing_xz: Vector2 = Vector2(0.0, 1.0)
 var hp: int = DebugTuning.DEBUG_DUMMY_MAX_HP
 var max_hp: int = DebugTuning.DEBUG_DUMMY_MAX_HP
+var break_gauge: int = DebugTuning.DEBUG_DUMMY_MAX_BREAK
+var max_break_gauge: int = DebugTuning.DEBUG_DUMMY_MAX_BREAK
+var is_broken: bool = false
+var break_ticks_remaining: int = 0
 var attack_timer: int = 0
 var telegraphing: bool = false
 var hit_flash_ticks: int = 0
@@ -22,6 +26,10 @@ func reset(start_foot_pos: Vector3) -> void:
 	facing_xz = Vector2(0.0, 1.0)
 	max_hp = DebugTuning.DEBUG_DUMMY_MAX_HP
 	hp = max_hp
+	max_break_gauge = DebugTuning.DEBUG_DUMMY_MAX_BREAK
+	break_gauge = max_break_gauge
+	is_broken = false
+	break_ticks_remaining = 0
 	attack_timer = 0
 	telegraphing = false
 	hit_flash_ticks = 0
@@ -52,6 +60,25 @@ func step(
 
 	if hp <= 0:
 		telegraphing = false
+		is_broken = false
+		break_ticks_remaining = 0
+		return
+
+	if is_broken:
+		telegraphing = false
+		break_ticks_remaining -= 1
+		if break_ticks_remaining <= 0:
+			is_broken = false
+			break_ticks_remaining = 0
+			break_gauge = max_break_gauge
+			attack_timer = 0
+			tick_events.append(CombatTypes.CombatEvent.new(
+				tick,
+				"break_recovered",
+				ACTOR_ID,
+				"",
+				{"break_gauge": break_gauge}
+			))
 		return
 
 	var to_player_xz := Vector2(player_foot_pos.x - foot_position.x, player_foot_pos.z - foot_position.z)
@@ -104,6 +131,48 @@ func apply_damage(amount: int) -> void:
 	hit_flash_ticks = 8
 
 
+func apply_hit(
+	tick: int,
+	base_damage: int,
+	break_damage: int,
+	attacker_id: String,
+	tick_events: Array[CombatTypes.CombatEvent]
+) -> Dictionary:
+	var was_broken: bool = is_broken
+	var final_damage: int = (
+		int(round(float(base_damage) * DebugTuning.DEBUG_BREAK_DAMAGE_MULTIPLIER))
+		if was_broken
+		else base_damage
+	)
+	apply_damage(final_damage)
+
+	var triggered_break: bool = false
+	if not was_broken and hp > 0 and break_damage > 0:
+		break_gauge = maxi(0, break_gauge - break_damage)
+		if break_gauge == 0:
+			is_broken = true
+			triggered_break = true
+			break_ticks_remaining = DebugTuning.DEBUG_BREAK_DURATION_TICKS
+			telegraphing = false
+			attack_timer = 0
+			tick_events.append(CombatTypes.CombatEvent.new(
+				tick,
+				"break_triggered",
+				attacker_id,
+				ACTOR_ID,
+				{
+					"duration_ticks": break_ticks_remaining,
+					"damage_multiplier": DebugTuning.DEBUG_BREAK_DAMAGE_MULTIPLIER,
+				}
+			))
+
+	return {
+		"damage": final_damage,
+		"was_broken": was_broken,
+		"triggered_break": triggered_break,
+	}
+
+
 func snapshot() -> Dictionary:
 	return {
 		"x": snappedf(foot_position.x, 0.01),
@@ -112,6 +181,9 @@ func snapshot() -> Dictionary:
 		"fx": snappedf(facing_xz.x, 0.01),
 		"fz": snappedf(facing_xz.y, 0.01),
 		"hp": hp,
+		"break_gauge": break_gauge,
+		"is_broken": is_broken,
+		"break_ticks_remaining": break_ticks_remaining,
 		"telegraphing": telegraphing,
 		"attack_timer": attack_timer,
 	}
