@@ -15,9 +15,9 @@
 | --- | --- | --- | --- |
 | 资料整理后 | 已完成首轮（含待核项） | 本文档（基线提交 `75ce923` 后创建） | 已整理全部公开参考图、试稿、装备场次差异与待采集核实方法 |
 | 灰盒就绪后 | M1 斜 45° 工程基准已就绪 | `res://src/scenes/cave_greybox.tscn`（1920×1080，米制单位，斜 45° 等距视角，脚底原点 `(0,0,0)`，默认正向 `+X`，360° 偏航旋转） | 可直接在斜 45° 洞窟祭坛灰盒中检视角色头肩、武器剪影、360° 转身与脚底落影 |
-| 白模交付时 | 管线占位已完成（正式白模待启动） | 源文件 `art_src/models/debug_hero/debug_hero.blend`、导出 `assets/models/debug_hero/debug_hero.glb`（由 `tools/blender/build_debug_hero_glb.py` 生成） | 已通过 Godot 4.8 骨骼/挂点（`WeaponSocket`/`ShieldSocket`）、360° 旋转与 5 组动作导入回归；正式白模重点补齐正面/顶面/背面完整性 |
-| 绑定与动作交付时 | 未开始 | — | 依赖正式白模、骨架版本确认及 M0 实机动作时间码 |
-| 引擎验收后 | 未开始 | — | 依赖 Windows / Linux 原生构建与同输入回放对比 |
+| 白模交付时 | 管线白模与独立组装已完成（正式美术待 M0 参照） | 源文件 `art_src/models/debug_hero/debug_hero.blend`、`art_src/models/debug_equipment/`；导出 `assets/models/debug_hero/debug_hero.glb` 与 4 件独立剑盾 `.glb`；独立引擎组装场景 `src/presentation/hero_assembly_3d.tscn` + NPR 分段明暗/描边着色器 | 已修正 3D 右手坐标手性（`WeaponSocket` 在 `+Z`、`ShieldSocket` 在 `-Z`），补齐双臂、金发轮廓与 `Ribbon_L/R` 双白带辅助骨骼，并通过 `tools/verify_reimport.ps1` 重导入 0 手工修复回归；正式角色拓扑与手绘贴图待 M0 三视图补齐 |
+| 绑定与动作交付时 | 管线占位 5 组动作已验收（正式动作待 M0 实机时间码） | `idle`/`run`/`guard`（循环）与 `jump`/`attack`（单次），经 `tests/run_tests.gd` 验证零 Root 位移与挂点换装 | 依赖 M0 60fps 实机动作时间码与正式绑定精修 |
+| 引擎验收后 | 工程双平台回放已验证（正式美术对照待 M2/M4） | `tools/export_and_verify.ps1`（Windows 11 NVIDIA T1000 Vulkan Forward+ 实机渲染 + WSL2 Ubuntu Linux x86_64 同输入 SHA-256 逐字节一致） | 正式模型接入后需按同脚本复测双平台渲染与帧耗时 |
 
 ---
 

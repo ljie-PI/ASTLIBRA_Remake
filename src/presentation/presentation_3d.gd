@@ -10,7 +10,8 @@ enum ModelMode {
 	RIGGED_GLB,
 }
 
-const DEBUG_HERO_GLB_PATH: String = "res://assets/models/debug_hero/debug_hero.glb"
+const DEBUG_HERO_GLB_PATH: String = HeroAssembly3D.HERO_GLB_PATH
+const HERO_ASSEMBLY_SCENE_PATH: String = "res://src/presentation/hero_assembly_3d.tscn"
 
 var model_mode: int = ModelMode.GREYBOX_BOX
 var vfx_enabled: bool = true
@@ -24,26 +25,29 @@ var _debug_root: Node3D
 
 var _hero_root: Node3D
 var _hero_greybox: Node3D
-var _hero_glb_instance: Node3D
-var _hero_anim_player: AnimationPlayer
-var _hero_current_anim: String = ""
+var _hero_assembly: HeroAssembly3D
 var _hero_sword_visual: Node3D
+var _hero_sword_blade: MeshInstance3D
 var _hero_shield_visual: Node3D
+var _hero_shield_disc: MeshInstance3D
 var _hero_guard_aura: MeshInstance3D
 var _hero_drop_shadow: MeshInstance3D
 
 var _dummy_root: Node3D
 var _dummy_mesh: MeshInstance3D
 var _dummy_drop_shadow: MeshInstance3D
+var _dummy_break_ring: MeshInstance3D
 var _dummy_base_mat: StandardMaterial3D
 var _dummy_telegraph_mat: StandardMaterial3D
+var _dummy_broken_mat: StandardMaterial3D
 var _dummy_hit_mat: StandardMaterial3D
 
 var _projectile_nodes: Dictionary = {}
 var _vfx_bursts: Array[Dictionary] = []
 
 var _debug_player_cyl: MeshInstance3D
-var _debug_melee_disc: MeshInstance3D
+var _debug_melee_sector: MeshInstance3D
+var _debug_guard_sector: MeshInstance3D
 var _debug_dummy_cyl: MeshInstance3D
 
 
@@ -68,16 +72,20 @@ func set_model_mode(mode: int) -> void:
 	model_mode = mode
 	if _hero_greybox == null:
 		return
-	if mode == ModelMode.RIGGED_GLB and _hero_glb_instance == null:
-		_try_load_hero_glb()
-	var use_glb: bool = (mode == ModelMode.RIGGED_GLB and _hero_glb_instance != null)
+	if mode == ModelMode.RIGGED_GLB and _hero_assembly == null:
+		_try_load_hero_assembly()
+	var use_glb: bool = (mode == ModelMode.RIGGED_GLB and has_loaded_glb())
 	_hero_greybox.visible = not use_glb
-	if _hero_glb_instance != null:
-		_hero_glb_instance.visible = use_glb
+	if _hero_assembly != null:
+		_hero_assembly.visible = use_glb
 
 
 func has_loaded_glb() -> bool:
-	return _hero_glb_instance != null
+	return _hero_assembly != null and _hero_assembly.is_loaded()
+
+
+func get_hero_assembly() -> HeroAssembly3D:
+	return _hero_assembly
 
 
 func set_vfx_enabled(enabled: bool) -> void:
@@ -113,7 +121,8 @@ func reset_visuals(sim: EncounterSimulation) -> void:
 		if is_instance_valid(ring):
 			ring.queue_free()
 	_projectile_nodes.clear()
-	_hero_current_anim = ""
+	if _hero_assembly != null:
+		_hero_assembly.reset_pose(sim.player)
 	sync_from_simulation(sim, [])
 
 
@@ -148,8 +157,15 @@ func sync_from_simulation(sim: EncounterSimulation, tick_events: Array[CombatTyp
 		sim.dummy.foot_position.y
 	)
 	_dummy_drop_shadow.position = Vector3(sim.dummy.foot_position.x, dummy_ground_y + 0.025, sim.dummy.foot_position.z)
+	if _dummy_break_ring != null:
+		_dummy_break_ring.visible = vfx_enabled and sim.dummy.hp > 0 and sim.dummy.is_broken
+		_dummy_break_ring.position = Vector3(sim.dummy.foot_position.x, dummy_ground_y + 0.04, sim.dummy.foot_position.z)
+		var pulse: float = 1.0 + 0.08 * sin(float(sim.tick) * 0.28)
+		_dummy_break_ring.scale = Vector3(pulse, 1.0, pulse)
 	if sim.dummy.hit_flash_ticks > 0:
 		_dummy_mesh.material_override = _dummy_hit_mat
+	elif sim.dummy.is_broken:
+		_dummy_mesh.material_override = _dummy_broken_mat
 	elif sim.dummy.telegraphing:
 		_dummy_mesh.material_override = _dummy_telegraph_mat
 	else:
@@ -169,8 +185,7 @@ func _clear_children() -> void:
 		child.queue_free()
 	_projectile_nodes.clear()
 	_vfx_bursts.clear()
-	_hero_glb_instance = null
-	_hero_anim_player = null
+	_hero_assembly = null
 
 
 func _make_group(group_name: String) -> Node3D:
@@ -252,42 +267,69 @@ func _build_stage(arena: PlayableArena3D) -> void:
 		var col: Color
 		match block.kind:
 			"altar":
-				col = Color(0.32, 0.29, 0.34, 1.0)
+				col = Color(0.30, 0.27, 0.33, 1.0)
 			"step":
-				col = Color(0.36, 0.33, 0.32, 1.0)
+				col = Color(0.35, 0.32, 0.31, 1.0)
 			"pillar":
 				col = Color(0.26, 0.25, 0.30, 1.0)
 			_:
-				col = Color(0.30, 0.28, 0.31, 1.0)
+				col = Color(0.29, 0.27, 0.31, 1.0)
 		var center: Vector3 = block.aabb.get_center()
-		_add_box_visual(_stage_root, "Block_" + block.id, block.aabb.size, center, _make_toon_mat(col))
 
-		# Warm stone top rim highlights terrace edges cleanly from 45 deg above.
 		if not block.is_wall:
-			var rim_size := Vector3(block.aabb.size.x + 0.06, 0.05, block.aabb.size.z + 0.06)
-			var rim_pos := Vector3(center.x, block.top_y() - 0.025, center.z)
-			_add_box_visual(_stage_root, "Rim_" + block.id, rim_size, rim_pos, _make_toon_mat(Color(0.58, 0.50, 0.36, 1.0)))
+			# Split terrace body & top capstone slab cleanly with zero coplanar faces (prevents Z-fighting).
+			var cap_h: float = minf(0.08, block.aabb.size.y * 0.35)
+			var body_h: float = maxf(0.05, block.aabb.size.y - cap_h)
+			var body_center := Vector3(center.x, block.aabb.position.y + body_h * 0.5, center.z)
+			_add_box_visual(_stage_root, "Block_" + block.id, Vector3(block.aabb.size.x, body_h, block.aabb.size.z), body_center, _make_toon_mat(col))
+
+			var cap_size := Vector3(block.aabb.size.x + 0.08, cap_h, block.aabb.size.z + 0.08)
+			var cap_pos := Vector3(center.x, block.top_y() - cap_h * 0.5, center.z)
+			_add_box_visual(_stage_root, "Rim_" + block.id, cap_size, cap_pos, _make_toon_mat(Color(0.56, 0.48, 0.36, 1.0)))
+
+			# Recessed inner stone inlay slightly above capstone for crisp top-down edge framing.
+			if block.aabb.size.x > 1.8 and block.aabb.size.z > 1.8:
+				var inlay_size := Vector3(block.aabb.size.x - 0.34, 0.012, block.aabb.size.z - 0.34)
+				var inlay_pos := Vector3(center.x, block.top_y() + 0.006, center.z)
+				_add_box_visual(_stage_root, "Inlay_" + block.id, inlay_size, inlay_pos, _make_toon_mat(col.lightened(0.06)))
 		else:
-			# Mount warm cave torch atop carved pillars.
-			_add_cave_torch(Vector3(center.x, block.top_y() + 0.25, center.z))
+			_add_box_visual(_stage_root, "Block_" + block.id, block.aabb.size, center, _make_toon_mat(col))
+			_add_cave_torch(Vector3(center.x, block.top_y(), center.z), false)
 
-	# Two additional altar torches framing the northern encounter arena.
-	_add_cave_torch(Vector3(-3.3, 2.3, -7.5))
-	_add_cave_torch(Vector3(3.3, 2.3, -7.5))
+	# Two grounded stone braziers framing the northern encounter altar.
+	_add_cave_torch(Vector3(-3.6, 0.0, -7.2), true)
+	_add_cave_torch(Vector3(3.6, 0.0, -7.2), true)
 
 
-func _add_cave_torch(pos: Vector3) -> void:
+func _add_cave_torch(base_pos: Vector3, with_pedestal: bool) -> void:
+	var flame_pos: Vector3 = base_pos + Vector3(0.0, 0.34, 0.0)
+	if with_pedestal:
+		var post_h: float = 1.95
+		_add_box_visual(_stage_root, "BrazierPost", Vector3(0.46, post_h, 0.46), base_pos + Vector3(0.0, post_h * 0.5, 0.0), _make_toon_mat(Color(0.24, 0.23, 0.28, 1.0)))
+		flame_pos = base_pos + Vector3(0.0, post_h + 0.34, 0.0)
+
+	# Dark iron brazier bowl seating the flame so nothing floats in mid-air.
+	var bowl := MeshInstance3D.new()
+	var bowl_mesh := CylinderMesh.new()
+	bowl_mesh.top_radius = 0.34
+	bowl_mesh.bottom_radius = 0.20
+	bowl_mesh.height = 0.20
+	bowl.mesh = bowl_mesh
+	bowl.position = flame_pos - Vector3(0.0, 0.20, 0.0)
+	bowl.material_override = _make_toon_mat(Color(0.16, 0.15, 0.19, 1.0))
+	_stage_root.add_child(bowl)
+
 	var flame := MeshInstance3D.new()
 	var sphere := SphereMesh.new()
 	sphere.radius = 0.20
 	sphere.height = 0.42
 	flame.mesh = sphere
-	flame.position = pos
+	flame.position = flame_pos
 	flame.material_override = _make_unshaded_mat(Color(1.0, 0.72, 0.26, 1.0))
 	_stage_root.add_child(flame)
 
 	var light := OmniLight3D.new()
-	light.position = pos + Vector3(0.0, 0.25, 0.0)
+	light.position = flame_pos + Vector3(0.0, 0.25, 0.0)
 	light.light_color = Color(1.0, 0.64, 0.26, 1.0)
 	light.light_energy = 2.6
 	light.omni_range = 9.5
@@ -359,13 +401,13 @@ func _build_hero() -> void:
 	_hero_guard_aura.visible = false
 	_hero_root.add_child(_hero_guard_aura)
 
-	_try_load_hero_glb()
+	_try_load_hero_assembly()
 
 
 func _build_sword_mesh() -> Node3D:
 	var root := Node3D.new()
 	root.name = "SwordAttachment"
-	_add_box_visual(root, "Blade", Vector3(1.05, 0.10, 0.05), Vector3(0.45, 0.0, 0.0), _make_toon_mat(Color(0.84, 0.88, 0.96, 1.0)))
+	_hero_sword_blade = _add_box_visual(root, "Blade", Vector3(1.05, 0.10, 0.05), Vector3(0.45, 0.0, 0.0), _make_toon_mat(Color(0.84, 0.88, 0.96, 1.0)))
 	return root
 
 
@@ -381,87 +423,38 @@ func _build_shield_mesh() -> Node3D:
 	shield.rotation_degrees = Vector3(90.0, 0.0, 0.0)
 	shield.material_override = _make_toon_mat(Color(0.58, 0.22, 0.16, 1.0))
 	root.add_child(shield)
+	_hero_shield_disc = shield
 	return root
 
 
-func _try_load_hero_glb() -> void:
-	if not ResourceLoader.exists(DEBUG_HERO_GLB_PATH):
+func _try_load_hero_assembly() -> void:
+	if _hero_assembly != null:
 		return
-	var packed := ResourceLoader.load(DEBUG_HERO_GLB_PATH) as PackedScene
-	if packed == null:
-		return
-	var inst := packed.instantiate() as Node3D
-	if inst == null:
-		return
-	inst.name = "HeroRiggedGLB"
-	_hero_root.add_child(inst)
-	_hero_glb_instance = inst
-	_hero_anim_player = _find_animation_player(inst)
-	_apply_engine_npr_overrides(inst)
-	_attach_equipment_to_glb_skeleton(inst)
-
-
-func _find_animation_player(node: Node) -> AnimationPlayer:
-	if node is AnimationPlayer:
-		return node as AnimationPlayer
-	for child: Node in node.get_children():
-		var found := _find_animation_player(child)
-		if found != null:
-			return found
-	return null
-
-
-func _find_skeleton(node: Node) -> Skeleton3D:
-	if node is Skeleton3D:
-		return node as Skeleton3D
-	for child: Node in node.get_children():
-		var found := _find_skeleton(child)
-		if found != null:
-			return found
-	return null
-
-
-func _apply_engine_npr_overrides(node: Node) -> void:
-	if node is MeshInstance3D:
-		var mi := node as MeshInstance3D
-		if mi.name.containsn("Head") or mi.name.containsn("Hair"):
-			mi.material_override = _make_toon_mat(Color(0.90, 0.78, 0.44, 1.0))
-		elif mi.name.containsn("Legs") or mi.name.containsn("Boot"):
-			mi.material_override = _make_toon_mat(Color(0.28, 0.11, 0.15, 1.0))
-		else:
-			mi.material_override = _make_toon_mat(Color(0.46, 0.29, 0.19, 1.0))
-	for child: Node in node.get_children():
-		_apply_engine_npr_overrides(child)
-
-
-func _attach_equipment_to_glb_skeleton(root: Node3D) -> void:
-	var skel := _find_skeleton(root)
-	if skel == null:
-		return
-	var weapon_bone: int = skel.find_bone("WeaponSocket")
-	if weapon_bone == -1:
-		weapon_bone = skel.find_bone("Hand_R")
-	if weapon_bone != -1:
-		var weapon_attach := BoneAttachment3D.new()
-		weapon_attach.name = "WeaponSocketAttachment"
-		weapon_attach.bone_name = skel.get_bone_name(weapon_bone)
-		skel.add_child(weapon_attach)
-		weapon_attach.add_child(_build_sword_mesh())
-
-	var shield_bone: int = skel.find_bone("ShieldSocket")
-	if shield_bone == -1:
-		shield_bone = skel.find_bone("Hand_L")
-	if shield_bone != -1:
-		var shield_attach := BoneAttachment3D.new()
-		shield_attach.name = "ShieldSocketAttachment"
-		shield_attach.bone_name = skel.get_bone_name(shield_bone)
-		skel.add_child(shield_attach)
-		shield_attach.add_child(_build_shield_mesh())
+	var assembly: HeroAssembly3D = null
+	if ResourceLoader.exists(HERO_ASSEMBLY_SCENE_PATH):
+		var packed := ResourceLoader.load(HERO_ASSEMBLY_SCENE_PATH) as PackedScene
+		if packed != null:
+			assembly = packed.instantiate() as HeroAssembly3D
+	if assembly == null:
+		assembly = HeroAssembly3D.new()
+	assembly.name = "HeroAssembly3D"
+	_hero_root.add_child(assembly)
+	if assembly.setup():
+		_hero_assembly = assembly
+	else:
+		assembly.queue_free()
 
 
 func _sync_hero_pose(player: PlayerController) -> void:
 	if _hero_guard_aura != null:
 		_hero_guard_aura.visible = vfx_enabled and player.is_guarding()
+
+	if _hero_sword_blade != null:
+		var blade_col: Color = Color(0.90, 0.85, 0.72, 1.0) if player.weapon_id == "debug_sword_v2" else Color(0.84, 0.88, 0.96, 1.0)
+		(_hero_sword_blade.material_override as StandardMaterial3D).albedo_color = blade_col
+	if _hero_shield_disc != null:
+		var shield_col: Color = Color(0.48, 0.32, 0.18, 1.0) if player.shield_id == "debug_shield_v2" else Color(0.58, 0.22, 0.16, 1.0)
+		(_hero_shield_disc.material_override as StandardMaterial3D).albedo_color = shield_col
 
 	if _hero_sword_visual != null and _hero_shield_visual != null:
 		match player.action_state:
@@ -478,25 +471,8 @@ func _sync_hero_pose(player: PlayerController) -> void:
 				_hero_sword_visual.rotation_degrees = Vector3(0.0, -25.0, -35.0)
 				_hero_shield_visual.position = Vector3(0.24, DebugTuning.DEBUG_PLAYER_HEIGHT * 0.50, -0.34)
 
-	if _hero_anim_player != null:
-		var desired_anim: String = _map_state_to_anim(player.action_state)
-		if desired_anim != "" and desired_anim != _hero_current_anim and _hero_anim_player.has_animation(desired_anim):
-			_hero_anim_player.play(desired_anim)
-			_hero_current_anim = desired_anim
-
-
-func _map_state_to_anim(state: int) -> String:
-	match state:
-		CombatTypes.ActionState.RUN:
-			return "run"
-		CombatTypes.ActionState.JUMP:
-			return "jump"
-		CombatTypes.ActionState.ATTACK, CombatTypes.ActionState.SKILL:
-			return "attack"
-		CombatTypes.ActionState.GUARD:
-			return "guard"
-		_:
-			return "idle"
+	if _hero_assembly != null:
+		_hero_assembly.sync_from_player(player)
 
 
 func _build_dummy() -> void:
@@ -507,8 +483,13 @@ func _build_dummy() -> void:
 	_dummy_drop_shadow = _make_ground_disc("DummyDropShadow", DebugTuning.DEBUG_DUMMY_RADIUS * 1.15, Color(0.02, 0.02, 0.05, 0.65))
 	_actors_root.add_child(_dummy_drop_shadow)
 
+	_dummy_break_ring = _make_ground_ring("DummyBreakRing", DebugTuning.DEBUG_DUMMY_RADIUS * 1.45, DebugTuning.DEBUG_DUMMY_RADIUS * 1.85, Color(1.0, 0.84, 0.22, 0.82))
+	_dummy_break_ring.visible = false
+	_actors_root.add_child(_dummy_break_ring)
+
 	_dummy_base_mat = _make_toon_mat(Color(0.62, 0.32, 0.36, 1.0))
 	_dummy_telegraph_mat = _make_unshaded_mat(Color(1.0, 0.65, 0.18, 1.0))
+	_dummy_broken_mat = _make_toon_mat(Color(0.95, 0.80, 0.26, 1.0))
 	_dummy_hit_mat = _make_unshaded_mat(Color(1.0, 0.96, 0.96, 1.0))
 
 	_dummy_mesh = MeshInstance3D.new()
@@ -528,8 +509,10 @@ func _build_dummy() -> void:
 func _build_debug_overlays() -> void:
 	_debug_player_cyl = _make_debug_cylinder("DebugPlayerCyl", DebugTuning.DEBUG_PLAYER_RADIUS, DebugTuning.DEBUG_PLAYER_HEIGHT, Color(0.2, 0.85, 0.4, 0.26))
 	_debug_dummy_cyl = _make_debug_cylinder("DebugDummyCyl", DebugTuning.DEBUG_DUMMY_RADIUS, DebugTuning.DEBUG_DUMMY_HEIGHT, Color(0.95, 0.65, 0.2, 0.26))
-	_debug_melee_disc = _make_ground_disc("DebugMeleeRange", DebugTuning.DEBUG_ATTACK_RANGE, Color(1.0, 0.25, 0.25, 0.32))
-	_debug_root.add_child(_debug_melee_disc)
+	_debug_melee_sector = _make_ground_sector("DebugMeleeSector", DebugTuning.DEBUG_ATTACK_RANGE, DebugTuning.DEBUG_ATTACK_HALF_ANGLE_DEG, Color(1.0, 0.25, 0.25, 0.42))
+	_debug_guard_sector = _make_ground_sector("DebugGuardSector", 1.75, DebugTuning.DEBUG_GUARD_HALF_ANGLE_DEG, Color(0.30, 0.88, 1.0, 0.34))
+	_debug_root.add_child(_debug_melee_sector)
+	_debug_root.add_child(_debug_guard_sector)
 
 
 func _make_debug_cylinder(node_name: String, r: float, h: float, color: Color) -> MeshInstance3D:
@@ -558,14 +541,72 @@ func _make_ground_disc(node_name: String, r: float, color: Color) -> MeshInstanc
 	return mi
 
 
+func _make_ground_ring(node_name: String, inner_r: float, outer_r: float, color: Color) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.name = node_name
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var segs: int = 32
+	for i: int in range(segs):
+		var a0: float = TAU * float(i) / float(segs)
+		var a1: float = TAU * float(i + 1) / float(segs)
+		var in0 := Vector3(cos(a0) * inner_r, 0.0, sin(a0) * inner_r)
+		var out0 := Vector3(cos(a0) * outer_r, 0.0, sin(a0) * outer_r)
+		var in1 := Vector3(cos(a1) * inner_r, 0.0, sin(a1) * inner_r)
+		var out1 := Vector3(cos(a1) * outer_r, 0.0, sin(a1) * outer_r)
+		st.set_normal(Vector3.UP)
+		st.add_vertex(in0)
+		st.add_vertex(out0)
+		st.add_vertex(out1)
+		st.add_vertex(in0)
+		st.add_vertex(out1)
+		st.add_vertex(in1)
+	mi.mesh = st.commit()
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var mat := _make_transparent_mat(color)
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mi.material_override = mat
+	return mi
+
+
+func _make_ground_sector(node_name: String, radius: float, half_angle_deg: float, color: Color) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.name = node_name
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var half_rad: float = deg_to_rad(half_angle_deg)
+	var segs: int = 18
+	for i: int in range(segs):
+		var t0: float = lerpf(-half_rad, half_rad, float(i) / float(segs))
+		var t1: float = lerpf(-half_rad, half_rad, float(i + 1) / float(segs))
+		var p0 := Vector3(cos(t0) * radius, 0.0, -sin(t0) * radius)
+		var p1 := Vector3(cos(t1) * radius, 0.0, -sin(t1) * radius)
+		st.set_normal(Vector3.UP)
+		st.add_vertex(Vector3.ZERO)
+		st.add_vertex(p1)
+		st.add_vertex(p0)
+	mi.mesh = st.commit()
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var mat := _make_transparent_mat(color)
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.no_depth_test = true
+	mi.material_override = mat
+	return mi
+
+
 func _sync_debug_overlays(sim: EncounterSimulation) -> void:
 	if not debug_overlay_enabled:
 		return
+	var yaw: float = CoordinateSpace.facing_xz_to_yaw_rad(sim.player.facing_xz)
 	_debug_player_cyl.position = sim.player.foot_position + Vector3(0.0, DebugTuning.DEBUG_PLAYER_HEIGHT * 0.5, 0.0)
 	_debug_dummy_cyl.visible = sim.dummy.hp > 0
 	_debug_dummy_cyl.position = sim.dummy.foot_position + Vector3(0.0, DebugTuning.DEBUG_DUMMY_HEIGHT * 0.5, 0.0)
-	_debug_melee_disc.visible = sim.player.is_attack_active()
-	_debug_melee_disc.position = sim.player.foot_position + Vector3(0.0, 0.05, 0.0)
+	_debug_melee_sector.visible = sim.player.is_attack_active()
+	_debug_melee_sector.position = sim.player.foot_position + Vector3(0.0, 0.06, 0.0)
+	_debug_melee_sector.rotation = Vector3(0.0, yaw, 0.0)
+	_debug_guard_sector.visible = sim.player.is_guarding()
+	_debug_guard_sector.position = sim.player.foot_position + Vector3(0.0, 0.05, 0.0)
+	_debug_guard_sector.rotation = Vector3(0.0, yaw, 0.0)
 
 
 func _sync_projectiles(projectiles: Array[CombatTypes.Projectile3D], arena: PlayableArena3D) -> void:
@@ -613,7 +654,10 @@ func _sync_projectiles(projectiles: Array[CombatTypes.Projectile3D], arena: Play
 func _handle_event_vfx(ev: CombatTypes.CombatEvent, sim: EncounterSimulation) -> void:
 	match ev.type:
 		"melee_hit", "skill_hit":
-			_spawn_burst(sim.dummy.foot_position + Vector3(0.0, DebugTuning.DEBUG_DUMMY_HEIGHT * 0.55, 0.0), Color(1.0, 0.92, 0.45, 1.0), 0.65, 10)
+			var hit_col: Color = Color(1.0, 0.72, 0.22, 1.0) if bool(ev.detail.get("break_bonus", false)) else Color(1.0, 0.92, 0.45, 1.0)
+			_spawn_burst(sim.dummy.foot_position + Vector3(0.0, DebugTuning.DEBUG_DUMMY_HEIGHT * 0.55, 0.0), hit_col, 0.65, 10)
+		"break_triggered":
+			_spawn_burst(sim.dummy.foot_position + Vector3(0.0, DebugTuning.DEBUG_DUMMY_HEIGHT * 0.60, 0.0), Color(1.0, 0.86, 0.18, 1.0), 1.35, 18)
 		"guard_block":
 			var shield_pos := sim.player.foot_position + Vector3(sim.player.facing_xz.x * 0.6, DebugTuning.DEBUG_PLAYER_HEIGHT * 0.55, sim.player.facing_xz.y * 0.6)
 			_spawn_burst(shield_pos, Color(0.55, 0.94, 1.0, 1.0), 0.72, 12)

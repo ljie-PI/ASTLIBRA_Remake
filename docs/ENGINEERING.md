@@ -94,12 +94,12 @@ M2 选主角走一次完整的修改流程。在 Blender 修改一处可见贴�
 
 | 任务 | 参考与输入 | 交付证据 | 验收结论 | 制作 / 返修人日 |
 | --- | --- | --- | --- | --- |
-| 镜头与场地 | M0 场景参照帧、M1 平台轮廓 | 三维场景、镜头起点至边界的叠加图 | 待验证 | 待记录 |
-| 主角与装备 | 同一场次的角色侧影与装备页 | 源模型、导出文件、左右持盾图 | 待验证 | 待记录 |
-| 五组动作 | 带输入的实机录像与动作时间码 | 动作片段、接地与挥击对照录像 | 待验证 | 待记录 |
-| 技能与命中 | 同配置的命中与落空记录 | 完整 HUD 录像、特效开关前后的事件差异 | 待验证 | 待记录 |
-| 资源重导入 | 同一源模型修改前后两个版本 | 重导入前后截图、需手工恢复的配置 | 待验证 | 待记录 |
-| 双平台回放 | 同一工程提交、初始状态和输入序列 | Windows 与 Linux 原生构建，以及各自的事件日志、性能采样和偏差清单 | 待验证 | 待记录 |
+| 镜头与场地 | M1 平台轮廓（待补 M0 洞窟实机参照帧） | `src/scenes/cave_greybox.tscn`、`src/presentation/presentation_3d.gd`（北高南低阶梯/石盖板无 Z-fighting、落地火盆、45° 正交/32° 窄透视对照与实机 GPU 截图） | 工程灰盒与 GPU 渲染自检通过；M0 实机参照对照待补 | 待记录 |
+| 主角与装备 | `docs/art/characters/hero/README.md`（待补 M0 同存档装备页） | `art_src/models/debug_hero/`、`debug_equipment/` 与 `assets/models/`（右手法则解剖修正、双白带辅助骨 `Ribbon_L/R`、2 剑 2 盾独立 `.glb`、独立组装场景 `hero_assembly_3d.tscn` + NPR 描边着色器） | 白模管线与换装挂点已验证；正式美术与 M0 装备核对待补 | 待记录 |
+| 五组动作 | `tools/blender/build_debug_hero_glb.py`（待补 M0 实机动作时间码） | `idle`/`run`/`guard`（`LOOP_LINEAR`）、`jump`/`attack`（`LOOP_NONE`）、零 Root 位移回归测试 | 管线与循环策略通过；实机帧节奏对齐待 M0 | 待记录 |
+| 技能与命中 | `docs/COMBAT.md` 可见循环（`DEBUG_` 临时数值，待 M0 校准） | `tests/run_tests.gd` 10 组回归（140° 格挡、近战攒 ST、破防 1.5× 增伤、破防自然恢复、F2 扇区、相机投影 2D 敌方血条/破防条与飘字、VFX 开关一致性） | 工程逻辑与特效开关一致性通过；M0 实机数值对照待补 | 待记录 |
+| 资源重导入 | `tools/verify_reimport.ps1` + `tests/check_reimport_probe.gd` | Blender 5.3.1 注入/撤销 `Hero_ReimportProbe` 网格 → Godot 4.8 `--import` → 验证 `HeroAssembly3D` 骨架、5 组动作、NPR ShaderMaterial 与双挂点 0 手工修复保留 | **已通过**（0 项需手工恢复） | 待记录 |
+| 双平台回放 | `tools/export_and_verify.ps1` + `--replay-verify`（同一检出） | Windows 11 x64（NVIDIA T1000 / Vulkan 1.4.329 Forward+ 1920×1080）与 WSL2 Ubuntu Linux x86_64（`--headless`）原生构建，3 组回放 SHA-256 逐字节一致（`ref=e9a94dbb...`、`break=12ac776e...`、`recover=382eafe7...`） | **工程双平台回放通过**（Linux 原生 GPU 桌面渲染待真机补测） | 待记录 |
 
 ## 实施顺序与交付
 

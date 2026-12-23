@@ -14,18 +14,29 @@ func resolve_melee(
 		return
 	if player.is_target_in_melee_arc(dummy.foot_position, DebugTuning.DEBUG_DUMMY_RADIUS, DebugTuning.DEBUG_DUMMY_HEIGHT):
 		player.attack_hit_confirmed = true
-		dummy.apply_damage(DebugTuning.DEBUG_ATTACK_DAMAGE)
+		var hit_result: Dictionary = dummy.apply_hit(
+			tick,
+			DebugTuning.DEBUG_ATTACK_DAMAGE,
+			DebugTuning.DEBUG_ATTACK_BREAK_DAMAGE,
+			PlayerController.ACTOR_ID,
+			tick_events
+		)
 		var st_gained: int = player.gain_st(DebugTuning.DEBUG_ATTACK_ST_GAIN)
+		var combo_after: int = player.register_combo_hit()
 		tick_events.append(CombatTypes.CombatEvent.new(
 			tick,
 			"melee_hit",
 			PlayerController.ACTOR_ID,
 			TrainingDummy.ACTOR_ID,
 			{
-				"damage": DebugTuning.DEBUG_ATTACK_DAMAGE,
+				"damage": hit_result["damage"],
+				"break_bonus": hit_result["was_broken"],
 				"dummy_hp_after": dummy.hp,
+				"dummy_break_after": dummy.break_gauge,
+				"dummy_broken": dummy.is_broken,
 				"st_gained": st_gained,
 				"st_after": player.st,
+				"combo": combo_after,
 			}
 		))
 
@@ -51,7 +62,14 @@ func step_projectiles(
 				dummy.foot_position, DebugTuning.DEBUG_DUMMY_RADIUS, DebugTuning.DEBUG_DUMMY_HEIGHT
 			):
 				proj.active = false
-				dummy.apply_damage(proj.damage)
+				var hit_result: Dictionary = dummy.apply_hit(
+					tick,
+					proj.damage,
+					DebugTuning.DEBUG_SKILL_BREAK_DAMAGE,
+					PlayerController.ACTOR_ID,
+					tick_events
+				)
+				var combo_after: int = player.register_combo_hit()
 				tick_events.append(CombatTypes.CombatEvent.new(
 					tick,
 					"skill_hit",
@@ -60,8 +78,12 @@ func step_projectiles(
 					{
 						"projectile_id": proj.id,
 						"skill_id": proj.skill_id,
-						"damage": proj.damage,
+						"damage": hit_result["damage"],
+						"break_bonus": hit_result["was_broken"],
 						"dummy_hp_after": dummy.hp,
+						"dummy_break_after": dummy.break_gauge,
+						"dummy_broken": dummy.is_broken,
+						"combo": combo_after,
 					}
 				))
 				continue

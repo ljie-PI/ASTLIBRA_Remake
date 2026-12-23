@@ -46,6 +46,7 @@ class InputFrame:
 	var attack_pressed: bool = false
 	var guard_held: bool = false
 	var skill_pressed: bool = false
+	var swap_equip_pressed: bool = false
 
 	func _init(
 		p_move_x: int = 0,
@@ -53,7 +54,8 @@ class InputFrame:
 		p_jump: bool = false,
 		p_attack: bool = false,
 		p_guard: bool = false,
-		p_skill: bool = false
+		p_skill: bool = false,
+		p_swap_equip: bool = false
 	) -> void:
 		move_screen_x = clampi(p_move_x, -1, 1)
 		move_screen_y = clampi(p_move_y, -1, 1)
@@ -61,6 +63,7 @@ class InputFrame:
 		attack_pressed = p_attack
 		guard_held = p_guard
 		skill_pressed = p_skill
+		swap_equip_pressed = p_swap_equip
 
 	func to_dict() -> Dictionary:
 		return {
@@ -70,6 +73,7 @@ class InputFrame:
 			"attack": attack_pressed,
 			"guard": guard_held,
 			"skill": skill_pressed,
+			"swap_equip": swap_equip_pressed,
 		}
 
 	static func from_dict(data: Dictionary) -> InputFrame:
@@ -79,7 +83,8 @@ class InputFrame:
 			bool(data.get("jump", false)),
 			bool(data.get("attack", false)),
 			bool(data.get("guard", false)),
-			bool(data.get("skill", false))
+			bool(data.get("skill", false)),
+			bool(data.get("swap_equip", false))
 		)
 
 

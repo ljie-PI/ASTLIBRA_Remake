@@ -31,7 +31,8 @@ M1 接手后按以下顺序交付斜 45° 灰盒，角色负责人可在第二�
 
 - [x] **工程入口**　根目录 `project.godot`、启动场景 `res://src/scenes/cave_greybox.tscn`、Godot 4.8 与输入映射已就绪，另一台开发机可按 `README.md` 步骤打开。
 - [x] **镜头基准**　交付斜 45° 洞窟祭坛灰盒（含高低阶梯、北高南低岩壁、脚底落影、火把光与实时阴影），支持 `F6` 切换 45° 正交与窄 FOV 透视。
-- [x] **可重复回放**　用同一初始状态复查八方向移动、阶梯跳跃、柔和锁敌攻击、140° 宽扇区格挡与远程技能，保留输入序列、碰撞调试显示及事件记录；未核实参数集中标为 `DEBUG_` 临时值（`src/core/debug_tuning.gd`）。
+- [x] **可重复回放**　用同一初始状态复查八方向移动、阶梯跳跃、柔和锁敌攻击、140° 宽扇区格挡、远程技能、破防追击与自然恢复及装备挂点切换，支持 JSON 回放读写与 SHA-256 摘要校验；未核实参数集中标为 `DEBUG_` 临时值（`src/core/debug_tuning.gd`）。
+- [x] **环境与双平台验证回报（2026-12-23）**　编辑器可用：Godot `4.8.stable.official.6b1d9928d` 与 Blender `5.3.1` 已就位；导出模板可用：`%APPDATA%\Godot\export_templates\4.8.stable\` 已安装 Windows x64 与 Linux x64 模板；已导出：`exports/windows/astlibra_remake.exe` 与 `exports/linux/astlibra_remake.x86_64`（由 `tools/export_and_verify.ps1` 一键生成）；已在目标系统运行：Windows 11（NVIDIA T1000 / Vulkan Forward+ 1920×1080 实机渲染 + 6 张对照图）与 WSL2 Ubuntu Linux x86_64（`--headless`）跑通同一 3 组回放，SHA-256 逐字节一致。尚待补测：真机 Linux 桌面 GPU 图形渲染与 M0 Steam 实机参考采集。
 
 ## 首个角色任务
 
