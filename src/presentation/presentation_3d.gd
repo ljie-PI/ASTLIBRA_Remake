@@ -102,6 +102,16 @@ func set_debug_overlay_enabled(enabled: bool) -> void:
 		_debug_root.visible = enabled
 
 
+## Hides or shows the 3D world (stage, actors, projectiles, VFX, debug overlay) for UI reference sheets.
+## Lights and the environment stay, so the background keeps its flat dark colour.
+func set_world_visible(enabled: bool) -> void:
+	for group: Node3D in [_stage_root, _actors_root, _projectiles_root, _vfx_root, _debug_root]:
+		if group != null:
+			group.visible = enabled
+	if enabled:
+		set_debug_overlay_enabled(debug_overlay_enabled)
+
+
 func clear_transient_effects() -> void:
 	for entry: Dictionary in _vfx_bursts:
 		var node: Node3D = entry["node"] as Node3D

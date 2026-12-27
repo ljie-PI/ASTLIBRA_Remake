@@ -23,6 +23,7 @@ func _initialize() -> void:
 	_run_test("glb_import_rig_handedness_ribbons_and_animations", _test_glb_import_rig_and_animations)
 	_run_test("hero_assembly_npr_loops_and_equip_swap", _test_hero_assembly_npr_loops_and_equip_swap)
 	_run_test("presentation_camera_and_hud_invariance", _test_presentation_and_camera_invariance)
+	await _run_test_async("game_ui_navigation_and_isolation", _test_game_ui_navigation_and_isolation)
 
 	print("\nSummary: %d passed, %d failed" % [_passed, _failures.size()])
 	if _failures.is_empty():
@@ -38,6 +39,18 @@ func _run_test(test_name: String, fn: Callable) -> void:
 	var before_failures: int = _failures.size()
 	_assertions_in_current_test = 0
 	var completed: Variant = fn.call()
+	_record_test(test_name, before_failures, completed)
+
+
+## Runs a test that needs real frames (input dispatch, redraws) and therefore has to be awaited.
+func _run_test_async(test_name: String, fn: Callable) -> void:
+	var before_failures: int = _failures.size()
+	_assertions_in_current_test = 0
+	var completed: Variant = await fn.call()
+	_record_test(test_name, before_failures, completed)
+
+
+func _record_test(test_name: String, before_failures: int, completed: Variant) -> void:
 	if completed != true:
 		_failures.append("%s did not complete cleanly (aborted or runtime error)" % test_name)
 	elif _assertions_in_current_test == 0:
@@ -430,6 +443,160 @@ func _test_presentation_and_camera_invariance() -> bool:
 	_assert_eq(scene.hud.get_active_callout_count(), 0, "reset_encounter must clear projected HUD callouts")
 	if asm != null:
 		_assert_eq(asm.get_equipped_weapon_id(), "debug_sword_v1", "reset_encounter must restore default weapon visual")
+
+	root.remove_child(scene)
+	scene.free()
+	return true
+
+
+## Injects a key press + release through the real input pipeline.
+## parse_input_event only buffers while accumulated input is on, so the buffer is flushed explicitly;
+## real window events are dispatched by the display server and need no flush.
+func _send_key(keycode: Key) -> void:
+	var press := InputEventKey.new()
+	press.keycode = keycode
+	press.physical_keycode = keycode
+	press.pressed = true
+	Input.parse_input_event(press)
+	Input.flush_buffered_events()
+	var release := InputEventKey.new()
+	release.keycode = keycode
+	release.physical_keycode = keycode
+	release.pressed = false
+	Input.parse_input_event(release)
+	Input.flush_buffered_events()
+
+
+func _test_game_ui_navigation_and_isolation() -> bool:
+	var packed_scene := ResourceLoader.load("res://src/scenes/cave_greybox.tscn") as PackedScene
+	_assert_true(packed_scene != null, "cave_greybox.tscn must load cleanly")
+	if packed_scene == null:
+		return true
+
+	var scene := packed_scene.instantiate() as CaveGreyboxScene
+	root.add_child(scene)
+	await process_frame
+
+	# HUD mirrors simulation values and never changes them.
+	var frames := EncounterSimulation.build_reference_replay()
+	var run_ui := scene.run_scripted_replay(frames, Presentation3D.ModelMode.GREYBOX_BOX, true, CameraRig.CameraMode.ISO_ORTHO_45)
+	var player: PlayerController = scene.simulation.player
+	_assert_eq(scene.game_hud.state.hp, player.hp, "HUD HP must mirror the simulation player HP")
+	_assert_eq(scene.game_hud.state.max_hp, player.max_hp, "HUD max HP must mirror the simulation player max HP")
+	_assert_eq(scene.game_hud.state.st, player.st, "HUD ST must mirror the simulation player ST")
+	_assert_eq(scene.game_hud.state.combo, player.combo_count, "HUD combo must mirror the simulation combo counter")
+	_assert_eq(scene.game_hud.state.level, 1, "live HUD must use the neutral greybox profile (level 1), not trial values")
+
+	# Combo damage and the skill-name box are driven by tick events.
+	scene.game_hud.reset_state()
+	var synthetic: Array[CombatTypes.CombatEvent] = [
+		CombatTypes.CombatEvent.new(1, "melee_hit", "player", "dummy", {"damage": 24}),
+		CombatTypes.CombatEvent.new(1, "skill_hit", "player", "dummy", {"damage": 55}),
+		CombatTypes.CombatEvent.new(1, "skill_cast", "player", "", {"skill_id": DebugTuning.DEBUG_SKILL_ID}),
+	]
+	scene.game_hud.sync(scene.simulation, synthetic, scene.camera_rig.get_camera(), scene._ui_profile)
+	_assert_eq(scene.game_hud.get_enemy_combo_damage(), 79, "HUD must accumulate melee + skill damage of the current combo")
+	_assert_eq(scene.game_hud.state.skill_name, "冷弹", "skill_cast must show the skill name from the UI profile")
+	_assert_true(scene.game_hud.state.skill_name_ticks > 0, "skill-name box must stay visible for DEBUG_SKILL_NAME_TICKS")
+
+	# UI attachment must not change simulation results.
+	var pure := EncounterSimulation.new()
+	var run_pure := pure.run_replay(frames)
+	_assert_eq(run_ui["sha256"], run_pure["sha256"], "replay SHA-256 with the UI attached must equal the pure simulation replay")
+
+	# Menu: Tab opens it and the simulation stays frozen.
+	scene.reset_encounter()
+	var tick_before: int = scene.simulation.tick
+	_send_key(KEY_TAB)
+	_assert_true(scene.menu.is_open, "Tab must open the menu")
+	for _i: int in range(3):
+		await physics_frame
+	_assert_eq(scene.simulation.tick, tick_before, "simulation must not advance while the menu is open")
+
+	# Menu navigation (remake key mapping).
+	_assert_eq(scene.menu.tab_index, 0, "menu must open on the items tab")
+	_send_key(KEY_E)
+	_assert_eq(scene.menu.tab_index, 1, "E must switch to the next tab")
+	_send_key(KEY_Q)
+	_assert_eq(scene.menu.tab_index, 0, "Q must switch back to the previous tab")
+	_send_key(KEY_D)
+	_assert_eq(scene.menu.get_cursor(), 1, "D must move right in the 7-column item grid")
+	_send_key(KEY_S)
+	_assert_eq(scene.menu.get_cursor(), 8, "S must move down one item-grid row")
+	_send_key(KEY_ENTER)
+	_assert_true(scene.menu.status_text.begins_with("「"), "Enter must show the placeholder notice")
+	_send_key(KEY_ESCAPE)
+	_assert_true(not scene.menu.is_open, "Esc must close the menu")
+	for _i: int in range(3):
+		await physics_frame
+	_assert_true(scene.simulation.tick > tick_before, "simulation must resume after the menu closes")
+
+	# Equipment: D moves entries, S switches category.
+	scene.open_menu()
+	scene.menu.set_tab(1)
+	_send_key(KEY_S)
+	_assert_eq(scene.menu.get_sub_area(), 1, "S on the equipment page must switch to the shield category")
+	_send_key(KEY_W)
+	_assert_eq(scene.menu.get_sub_area(), 0, "W must return to the weapon category")
+
+	# Skill: D moves the focus to the right-hand panel, A brings it back to the list.
+	scene.menu.set_tab(2)
+	_assert_eq(scene.menu.get_sub_area(), 0, "skill page must start with the focus on the list")
+	_send_key(KEY_D)
+	_assert_eq(scene.menu.get_sub_area(), 1, "D on the skill page must move the focus to the right-hand panel")
+	_send_key(KEY_A)
+	_assert_eq(scene.menu.get_sub_area(), 0, "A must return the focus to the skill list")
+
+	# Growth: the page opens on the 体力 node (A @ 4:36).
+	scene.menu.set_tab(3)
+	_assert_eq(str(UiCatalog.growth_nodes()[scene.menu.get_cursor()].get("name", "")), "体力", "growth page must open on the 体力 node")
+
+	# Karon: form tabs, left column, right column.
+	scene.menu.set_tab(4)
+	var form_before: int = scene.menu.get_form_index()
+	_send_key(KEY_D)
+	_assert_eq(scene.menu.get_form_index(), posmod(form_before + 1, UiCatalog.karon_forms().size()), "D on the Karon tab row must flip to the next form")
+	_send_key(KEY_S)
+	_assert_eq(scene.menu.get_sub_area(), 1, "S must move from the form tabs into the left column")
+	_send_key(KEY_D)
+	_assert_eq(scene.menu.get_sub_area(), 2, "D must move from the left column to the right column")
+	_send_key(KEY_ESCAPE)
+	_assert_true(not scene.menu.is_open, "Esc must close the menu from the Karon page")
+
+	# Dialogue box: advances line by line and pauses the simulation.
+	scene.dialogue.open_dialogue(["第一句", "第二句"])
+	await process_frame
+	await process_frame
+	var tick_dialogue: int = scene.simulation.tick
+	_assert_true(scene.dialogue.is_open, "dialogue box must be open")
+	_assert_true(scene.dialogue.draw_count > 0, "dialogue box must draw")
+	_send_key(KEY_ENTER)
+	_assert_eq(scene.dialogue.line_index, 1, "Enter must advance to the next dialogue line")
+	for _i: int in range(2):
+		await physics_frame
+	_assert_eq(scene.simulation.tick, tick_dialogue, "simulation must not advance while the dialogue box is open")
+	_send_key(KEY_ENTER)
+	_assert_true(not scene.dialogue.is_open, "Enter on the last line must close the dialogue box")
+
+	# Every menu page and both HUD modes must redraw.
+	scene.open_menu()
+	var menu_before: int = scene.menu.draw_count
+	for i: int in range(UiCatalog.TABS.size()):
+		scene.menu.set_tab(i)
+		await process_frame
+		await process_frame
+	_assert_true(scene.menu.draw_count >= menu_before + UiCatalog.TABS.size(), "each of the 7 menu pages must trigger a redraw")
+	scene.close_menu()
+
+	var hud_before: int = scene.game_hud.draw_count
+	scene.game_hud.set_reference_snapshot(true)
+	await process_frame
+	await process_frame
+	_assert_true(scene.game_hud.is_reference_mode(), "reference snapshot must be active")
+	_assert_eq(scene.game_hud.state.level, 31, "reference sheet must show the recorded 31-level trial preset")
+	_assert_true(scene.game_hud.draw_count > hud_before, "reference HUD must redraw")
+	scene.game_hud.set_reference_snapshot(false)
+	_assert_eq(scene.game_hud.state.level, 1, "leaving reference mode must restore the live profile")
 
 	root.remove_child(scene)
 	scene.free()

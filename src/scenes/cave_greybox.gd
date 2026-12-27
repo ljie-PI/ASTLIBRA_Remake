@@ -7,16 +7,24 @@ extends Node3D
 ## Supported CLI user args (passed after '--'):
 ##   --replay-verify=<json_path>   Run full parity & break verification, log stats + SHA-256 JSON, quit(0/1).
 ##   --capture-dir=<dir_path>      Capture 6 key 1920x1080 rendered PNG screenshots on GPU, quit(0).
+##   --ui-capture=<dir_path>       Capture 10 UI screenshots (live HUD, reference HUD, dialogue, 7 menu pages), quit(0).
 
 var simulation: EncounterSimulation
 var camera_rig: CameraRig
 var presentation: Presentation3D
 var hud: DebugHud
+var game_hud: GameHud
+var menu: MenuOverlay
+var dialogue: DialogueBox
 
 var _replay_frames: Array[CombatTypes.InputFrame] = []
 var _replay_index: int = 0
 var _replay_active: bool = false
 var _cli_mode: bool = false
+## Display-only UI profile (level, gold, items ...). It is never written into the simulation.
+var _ui_profile: Dictionary = {}
+## DebugHud is hidden by default so only the remake HUD is on screen (F1 toggles it).
+var _debug_hud_enabled: bool = false
 
 
 func _ready() -> void:
@@ -47,6 +55,28 @@ func _ensure_components() -> void:
 			hud = DebugHud.new()
 			hud.name = "DebugHud"
 			add_child(hud)
+	if game_hud == null:
+		game_hud = get_node_or_null("GameHud") as GameHud
+		if game_hud == null:
+			game_hud = GameHud.new()
+			game_hud.name = "GameHud"
+			add_child(game_hud)
+	if menu == null:
+		menu = get_node_or_null("MenuOverlay") as MenuOverlay
+		if menu == null:
+			menu = MenuOverlay.new()
+			menu.name = "MenuOverlay"
+			add_child(menu)
+	if dialogue == null:
+		dialogue = get_node_or_null("DialogueBox") as DialogueBox
+		if dialogue == null:
+			dialogue = DialogueBox.new()
+			dialogue.name = "DialogueBox"
+			add_child(dialogue)
+	if _ui_profile.is_empty():
+		_ui_profile = UiCatalog.profile_greybox()
+	hud.layer = 30
+	hud.visible = _debug_hud_enabled
 
 
 func reset_encounter() -> void:
@@ -58,16 +88,33 @@ func reset_encounter() -> void:
 	presentation.reset_visuals(simulation)
 	camera_rig.sync_from_logic(simulation.camera_focus)
 	hud.reset_hud()
+	game_hud.reset_state()
+	_sync_all([], _replay_active)
+
+
+## Pushes the current simulation state to both HUDs. The remake HUD only mirrors values.
+func _sync_all(tick_events: Array[CombatTypes.CombatEvent], replay_active: bool) -> void:
+	var camera: Camera3D = camera_rig.get_camera()
 	hud.sync(
 		simulation,
-		[],
+		tick_events,
 		presentation.model_mode,
 		camera_rig.camera_mode,
 		presentation.vfx_enabled,
 		presentation.debug_overlay_enabled,
-		_replay_active,
-		camera_rig.get_camera()
+		replay_active,
+		camera
 	)
+	game_hud.sync(simulation, tick_events, camera, _ui_profile)
+
+
+func open_menu() -> void:
+	_ensure_components()
+	menu.open_menu()
+
+
+func close_menu() -> void:
+	menu.close_menu()
 
 
 func start_reference_replay() -> void:
@@ -101,16 +148,7 @@ func run_scripted_replay(
 		var tick_events: Array[CombatTypes.CombatEvent] = simulation.step(frame)
 		presentation.sync_from_simulation(simulation, tick_events)
 		camera_rig.sync_from_logic(simulation.camera_focus)
-		hud.sync(
-			simulation,
-			tick_events,
-			presentation.model_mode,
-			camera_rig.camera_mode,
-			presentation.vfx_enabled,
-			presentation.debug_overlay_enabled,
-			true,
-			camera_rig.get_camera()
-		)
+		_sync_all(tick_events, true)
 		digests.append(simulation.get_state_digest())
 	var elapsed_ms: float = float(Time.get_ticks_usec() - t_start_us) / 1000.0
 	var events: Array = simulation.get_event_dicts()
@@ -128,6 +166,27 @@ func run_scripted_replay(
 func _unhandled_input(event: InputEvent) -> void:
 	if _cli_mode:
 		return
+	if event is InputEventKey and event.pressed and not event.echo:
+		var key_event := event as InputEventKey
+		var keycode: int = key_event.keycode
+		# While the menu or the dialogue box is open the simulation is paused and every key
+		# belongs to the overlay.
+		if menu.is_open:
+			menu.handle_key(keycode)
+			return
+		if dialogue.is_open:
+			dialogue.handle_key(keycode)
+			return
+		if key_event.is_action_pressed("toggle_menu"):
+			open_menu()
+			return
+		if key_event.is_action_pressed("toggle_debug_hud"):
+			_debug_hud_enabled = not _debug_hud_enabled
+			hud.visible = _debug_hud_enabled
+			return
+		if key_event.is_action_pressed("toggle_ui_reference"):
+			game_hud.set_reference_snapshot(not game_hud.is_reference_mode())
+			return
 	if event.is_action_pressed("reset_encounter"):
 		reset_encounter()
 	elif event.is_action_pressed("toggle_replay"):
@@ -152,6 +211,10 @@ func _unhandled_input(event: InputEvent) -> void:
 func _physics_process(_delta: float) -> void:
 	if _cli_mode:
 		return
+	if menu.is_open or dialogue.is_open:
+		# Overlays pause the simulation; the HUD keeps mirroring the frozen state.
+		_sync_all([], _replay_active)
+		return
 	var frame: CombatTypes.InputFrame
 	if _replay_active:
 		if _replay_index < _replay_frames.size():
@@ -166,16 +229,7 @@ func _physics_process(_delta: float) -> void:
 	var tick_events: Array[CombatTypes.CombatEvent] = simulation.step(frame)
 	presentation.sync_from_simulation(simulation, tick_events)
 	camera_rig.sync_from_logic(simulation.camera_focus)
-	hud.sync(
-		simulation,
-		tick_events,
-		presentation.model_mode,
-		camera_rig.camera_mode,
-		presentation.vfx_enabled,
-		presentation.debug_overlay_enabled,
-		_replay_active,
-		camera_rig.get_camera()
-	)
+	_sync_all(tick_events, _replay_active)
 
 
 func _sample_live_input() -> CombatTypes.InputFrame:
@@ -204,6 +258,7 @@ func _maybe_run_cli_automation() -> void:
 	var user_args: PackedStringArray = OS.get_cmdline_user_args()
 	var verify_out: String = ""
 	var capture_dir: String = ""
+	var ui_capture_dir: String = ""
 	for arg: String in user_args:
 		if arg.begins_with("--replay-verify="):
 			verify_out = arg.substr("--replay-verify=".length())
@@ -211,16 +266,18 @@ func _maybe_run_cli_automation() -> void:
 			verify_out = "user://replay_verify_report.json"
 		elif arg.begins_with("--capture-dir="):
 			capture_dir = arg.substr("--capture-dir=".length())
+		elif arg.begins_with("--ui-capture="):
+			ui_capture_dir = arg.substr("--ui-capture=".length())
 
-	if verify_out.is_empty() and capture_dir.is_empty():
+	if verify_out.is_empty() and capture_dir.is_empty() and ui_capture_dir.is_empty():
 		return
 
 	_cli_mode = true
 	set_physics_process(false)
-	call_deferred("_execute_cli_tasks", verify_out, capture_dir)
+	call_deferred("_execute_cli_tasks", verify_out, capture_dir, ui_capture_dir)
 
 
-func _execute_cli_tasks(verify_out: String, capture_dir: String) -> void:
+func _execute_cli_tasks(verify_out: String, capture_dir: String, ui_capture_dir: String) -> void:
 	var exit_code: int = 0
 	if not verify_out.is_empty():
 		var ok: bool = _run_cli_replay_verify(verify_out)
@@ -228,6 +285,8 @@ func _execute_cli_tasks(verify_out: String, capture_dir: String) -> void:
 			exit_code = 1
 	if not capture_dir.is_empty():
 		await _run_cli_screenshot_capture(capture_dir)
+	if not ui_capture_dir.is_empty():
+		await _run_cli_ui_capture(ui_capture_dir)
 	get_tree().quit(exit_code)
 
 
@@ -327,6 +386,10 @@ func _run_cli_screenshot_capture(dir_path: String) -> void:
 	var ref_frames: Array[CombatTypes.InputFrame] = EncounterSimulation.build_reference_replay()
 	var brk_frames: Array[CombatTypes.InputFrame] = EncounterSimulation.build_break_punish_replay()
 
+	# The 3D comparison sheet shows the debug HUD only.
+	game_hud.visible = false
+	hud.visible = true
+
 	# 1. 45-deg Ortho Greybox start
 	camera_rig.set_camera_mode(CameraRig.CameraMode.ISO_ORTHO_45)
 	presentation.set_model_mode(Presentation3D.ModelMode.GREYBOX_BOX)
@@ -338,12 +401,12 @@ func _run_cli_screenshot_capture(dir_path: String) -> void:
 	# 2. 45-deg Ortho Rigged GLB Hero + Sword/Shield v1
 	presentation.set_model_mode(Presentation3D.ModelMode.RIGGED_GLB)
 	presentation.sync_from_simulation(simulation, [])
-	hud.sync(simulation, [], presentation.model_mode, camera_rig.camera_mode, presentation.vfx_enabled, presentation.debug_overlay_enabled, false, camera_rig.get_camera())
+	_sync_all([], false)
 	await _save_frame(abs_dir.path_join("02_ortho_glb_hero_start.png"))
 
 	# 3. 45-deg Narrow Perspective (32-deg FOV) comparison
 	camera_rig.set_camera_mode(CameraRig.CameraMode.ISO_PERSP_45)
-	hud.sync(simulation, [], presentation.model_mode, camera_rig.camera_mode, presentation.vfx_enabled, presentation.debug_overlay_enabled, false, camera_rig.get_camera())
+	_sync_all([], false)
 	await _save_frame(abs_dir.path_join("03_persp_glb_hero_start.png"))
 
 	# 4. 140-deg Guard block with F2 debug sectors & block VFX (tick 148 of ref replay, right after t=147 guard_block)
@@ -362,7 +425,7 @@ func _run_cli_screenshot_capture(dir_path: String) -> void:
 	# 6. Same frame with VFX OFF for visual readability comparison
 	presentation.set_vfx_enabled(false)
 	presentation.sync_from_simulation(simulation, [])
-	hud.sync(simulation, [], presentation.model_mode, camera_rig.camera_mode, presentation.vfx_enabled, presentation.debug_overlay_enabled, true, camera_rig.get_camera())
+	_sync_all([], true)
 	await _save_frame(abs_dir.path_join("06_vfx_off_comparison.png"))
 
 	print("[CAPTURE-DIR] Saved 6 comparison screenshots to %s" % abs_dir)
@@ -375,16 +438,58 @@ func _step_to_tick(frames: Array[CombatTypes.InputFrame], target_tick: int) -> v
 		var tick_events: Array[CombatTypes.CombatEvent] = simulation.step(frames[i])
 		presentation.sync_from_simulation(simulation, tick_events)
 		camera_rig.sync_from_logic(simulation.camera_focus)
-		hud.sync(
-			simulation,
-			tick_events,
-			presentation.model_mode,
-			camera_rig.camera_mode,
-			presentation.vfx_enabled,
-			presentation.debug_overlay_enabled,
-			true,
-			camera_rig.get_camera()
-		)
+		_sync_all(tick_events, true)
+
+
+func _run_cli_ui_capture(dir_path: String) -> void:
+	var abs_dir: String = ProjectSettings.globalize_path(dir_path) if dir_path.begins_with("user://") or dir_path.begins_with("res://") else dir_path
+	DirAccess.make_dir_recursive_absolute(abs_dir)
+
+	camera_rig.set_camera_mode(CameraRig.CameraMode.ISO_ORTHO_45)
+	presentation.set_model_mode(Presentation3D.ModelMode.RIGGED_GLB)
+	presentation.set_vfx_enabled(true)
+	presentation.set_debug_overlay_enabled(false)
+	hud.visible = false
+	game_hud.visible = true
+
+	# 1. Live HUD mirroring the simulation at tick 205 of the reference replay.
+	var ref_frames: Array[CombatTypes.InputFrame] = EncounterSimulation.build_reference_replay()
+	_step_to_tick(ref_frames, 205)
+	await _save_frame(abs_dir.path_join("ui_01_hud_live.png"))
+
+	# 2. Static 31-level trial HUD reference sheet with the 3D world hidden.
+	game_hud.set_reference_snapshot(true)
+	presentation.set_world_visible(false)
+	await _save_frame(abs_dir.path_join("ui_02_hud_reference.png"))
+	presentation.set_world_visible(true)
+	game_hud.set_reference_snapshot(false)
+	# Leaving the reference sheet resets the HUD state; re-sync so the later shots show the live values.
+	_sync_all([], false)
+
+	# 3. Dialogue box with the recorded sample line (A @ 8:40).
+	dialogue.open_dialogue(UiCatalog.sample_dialogue_lines())
+	await _save_frame(abs_dir.path_join("ui_03_dialogue.png"))
+	dialogue.close_dialogue()
+
+	# 4-10. One screenshot per menu page.
+	var page_names: Array[String] = ["items", "equipment", "skill", "growth", "karon", "status", "settings"]
+	menu.open_menu()
+	for i: int in range(page_names.size()):
+		menu.set_tab(i)
+		# The growth page opens with the cursor on the fourth node (体力), which is the state of A @ 4:36,
+		# so the shot can be compared with the reference frame without moving the cursor.
+		await _save_frame(abs_dir.path_join("ui_%02d_menu_%s.png" % [i + 4, page_names[i]]))
+	# 11. Karon page in the state of B @ 1:55: 基本型, left column, third row (邪鬼眼).
+	menu.set_tab(4)
+	menu.handle_key(KEY_A)
+	menu.handle_key(KEY_A)
+	menu.handle_key(KEY_S)
+	menu.handle_key(KEY_S)
+	menu.handle_key(KEY_S)
+	await _save_frame(abs_dir.path_join("ui_11_menu_karon_row.png"))
+	menu.close_menu()
+
+	print("[UI-CAPTURE] Saved 11 UI screenshots to %s" % abs_dir)
 
 
 func _save_frame(file_path: String) -> void:
