@@ -76,3 +76,12 @@ const DEBUG_DUMMY_PROJECTILE_SPEED: float = 6.2
 const DEBUG_DUMMY_PROJECTILE_RADIUS: float = 0.34
 const DEBUG_DUMMY_PROJECTILE_TTL_TICKS: int = 180
 const DEBUG_DUMMY_PROJECTILE_DAMAGE: int = 30
+
+## UI display constants measured from the trial-mode recordings (docs/UI.md).
+## Low-HP colour switch is a guess between two observed states (orange at 46.7%, blue at 71.5%).
+const DEBUG_HUD_HP_LOW_RATIO: float = 0.5
+## Orange "recent damage" tip on the enemy HP bar; observed in A @ 10:20, decay time unverified.
+const DEBUG_ENEMY_BAR_GHOST_TICKS: int = 24
+## Skill-name box display time after a cast; duration unverified.
+const DEBUG_SKILL_NAME_TICKS: int = 90
+const DEBUG_ENEMY_BAR_WIDTH: float = 160.0

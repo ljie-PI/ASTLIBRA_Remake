@@ -10,10 +10,14 @@ enum ModelMode {
 	RIGGED_GLB,
 }
 
-const DEBUG_HERO_GLB_PATH: String = HeroAssembly3D.HERO_GLB_PATH
+const HERO_BASIC_GLB_PATH: String = HeroAssembly3D.HERO_GLB_PATH
+const DEBUG_HERO_GLB_PATH: String = HeroAssembly3D.DEBUG_HERO_GLB_PATH
+const KARON_GLB_PATH: String = "res://assets/models/karon/karon.glb"
+const SKELETON_GLB_PATH: String = "res://assets/models/enemy_skeleton_swordsman/enemy_skeleton_swordsman.glb"
+const FLIER_GLB_PATH: String = "res://assets/models/enemy_flier/enemy_flier.glb"
 const HERO_ASSEMBLY_SCENE_PATH: String = "res://src/presentation/hero_assembly_3d.tscn"
 
-var model_mode: int = ModelMode.GREYBOX_BOX
+var model_mode: int = ModelMode.RIGGED_GLB
 var vfx_enabled: bool = true
 var debug_overlay_enabled: bool = false
 
@@ -33,14 +37,24 @@ var _hero_shield_disc: MeshInstance3D
 var _hero_guard_aura: MeshInstance3D
 var _hero_drop_shadow: MeshInstance3D
 
+var _karon_root: Node3D
+var _karon_assembly: RiggedActorAssembly3D
+var _karon_drop_shadow: MeshInstance3D
+
 var _dummy_root: Node3D
+var _dummy_greybox: Node3D
 var _dummy_mesh: MeshInstance3D
+var _skeleton_assembly: RiggedActorAssembly3D
 var _dummy_drop_shadow: MeshInstance3D
 var _dummy_break_ring: MeshInstance3D
 var _dummy_base_mat: StandardMaterial3D
 var _dummy_telegraph_mat: StandardMaterial3D
 var _dummy_broken_mat: StandardMaterial3D
 var _dummy_hit_mat: StandardMaterial3D
+
+var _flier_root: Node3D
+var _flier_assembly: RiggedActorAssembly3D
+var _flier_drop_shadow: MeshInstance3D
 
 var _projectile_nodes: Dictionary = {}
 var _vfx_bursts: Array[Dictionary] = []
@@ -62,7 +76,9 @@ func setup(arena: PlayableArena3D) -> void:
 
 	_build_stage(arena)
 	_build_hero()
+	_build_karon()
 	_build_dummy()
+	_build_flier()
 	_build_debug_overlays()
 	set_model_mode(model_mode)
 	set_debug_overlay_enabled(debug_overlay_enabled)
@@ -79,13 +95,52 @@ func set_model_mode(mode: int) -> void:
 	if _hero_assembly != null:
 		_hero_assembly.visible = use_glb
 
+	var use_karon: bool = (use_glb and _karon_assembly != null and _karon_assembly.is_loaded())
+	if _karon_root != null:
+		_karon_root.visible = use_karon
+	if _karon_drop_shadow != null:
+		_karon_drop_shadow.visible = use_karon
+
+	var use_skeleton: bool = (use_glb and _skeleton_assembly != null and _skeleton_assembly.is_loaded())
+	if _dummy_greybox != null:
+		_dummy_greybox.visible = not use_skeleton
+	if _skeleton_assembly != null:
+		_skeleton_assembly.visible = use_skeleton
+
+	var use_flier: bool = (use_glb and _flier_assembly != null and _flier_assembly.is_loaded())
+	if _flier_root != null:
+		_flier_root.visible = use_flier
+	if _flier_drop_shadow != null:
+		_flier_drop_shadow.visible = use_flier
+
 
 func has_loaded_glb() -> bool:
 	return _hero_assembly != null and _hero_assembly.is_loaded()
 
 
+func has_all_models_loaded() -> bool:
+	return (
+		has_loaded_glb()
+		and _karon_assembly != null and _karon_assembly.is_loaded()
+		and _skeleton_assembly != null and _skeleton_assembly.is_loaded()
+		and _flier_assembly != null and _flier_assembly.is_loaded()
+	)
+
+
 func get_hero_assembly() -> HeroAssembly3D:
 	return _hero_assembly
+
+
+func get_karon_assembly() -> RiggedActorAssembly3D:
+	return _karon_assembly
+
+
+func get_skeleton_assembly() -> RiggedActorAssembly3D:
+	return _skeleton_assembly
+
+
+func get_flier_assembly() -> RiggedActorAssembly3D:
+	return _flier_assembly
 
 
 func set_vfx_enabled(enabled: bool) -> void:
@@ -100,6 +155,16 @@ func set_debug_overlay_enabled(enabled: bool) -> void:
 	debug_overlay_enabled = enabled
 	if _debug_root != null:
 		_debug_root.visible = enabled
+
+
+## Hides or shows the 3D world (stage, actors, projectiles, VFX, debug overlay) for UI reference sheets.
+## Lights and the environment stay, so the background keeps its flat dark colour.
+func set_world_visible(enabled: bool) -> void:
+	for group: Node3D in [_stage_root, _actors_root, _projectiles_root, _vfx_root, _debug_root]:
+		if group != null:
+			group.visible = enabled
+	if enabled:
+		set_debug_overlay_enabled(debug_overlay_enabled)
 
 
 func clear_transient_effects() -> void:
@@ -123,6 +188,12 @@ func reset_visuals(sim: EncounterSimulation) -> void:
 	_projectile_nodes.clear()
 	if _hero_assembly != null:
 		_hero_assembly.reset_pose(sim.player)
+	if _karon_assembly != null:
+		_karon_assembly.reset_pose("idle")
+	if _skeleton_assembly != null:
+		_skeleton_assembly.reset_pose("idle")
+	if _flier_assembly != null:
+		_flier_assembly.reset_pose("idle")
 	sync_from_simulation(sim, [])
 
 
@@ -146,7 +217,10 @@ func sync_from_simulation(sim: EncounterSimulation, tick_events: Array[CombatTyp
 	var shadow_scale: float = clampf(1.0 - height_above_ground * 0.22, 0.45, 1.0)
 	_hero_drop_shadow.scale = Vector3(shadow_scale, 1.0, shadow_scale)
 
-	# Sync debug dummy.
+	# Sync Karon companion crow (deterministic presentation-only placement, 1:1 scale = 27% of hero).
+	_sync_karon(sim)
+
+	# Sync enemy target (greybox cylinder in GREYBOX_BOX mode; rigged enemy_skeleton_swordsman in RIGGED_GLB mode).
 	_dummy_root.position = sim.dummy.foot_position
 	_dummy_root.rotation = Vector3(0.0, CoordinateSpace.facing_xz_to_yaw_rad(sim.dummy.facing_xz), 0.0)
 	_dummy_root.visible = sim.dummy.hp > 0
@@ -164,12 +238,27 @@ func sync_from_simulation(sim: EncounterSimulation, tick_events: Array[CombatTyp
 		_dummy_break_ring.scale = Vector3(pulse, 1.0, pulse)
 	if sim.dummy.hit_flash_ticks > 0:
 		_dummy_mesh.material_override = _dummy_hit_mat
+		if _skeleton_assembly != null:
+			_skeleton_assembly.set_visual_state("hit")
+			_skeleton_assembly.play_clip("hit", sim.dummy.hit_flash_ticks >= 4)
 	elif sim.dummy.is_broken:
 		_dummy_mesh.material_override = _dummy_broken_mat
+		if _skeleton_assembly != null:
+			_skeleton_assembly.set_visual_state("broken")
+			_skeleton_assembly.play_clip("hit")
 	elif sim.dummy.telegraphing:
 		_dummy_mesh.material_override = _dummy_telegraph_mat
+		if _skeleton_assembly != null:
+			_skeleton_assembly.set_visual_state("telegraph")
+			_skeleton_assembly.play_clip("attack")
 	else:
 		_dummy_mesh.material_override = _dummy_base_mat
+		if _skeleton_assembly != null:
+			_skeleton_assembly.set_visual_state("normal")
+			_skeleton_assembly.play_clip("idle")
+
+	# Sync ambient cave flier presentation actor (deterministic presentation-only hover patrol).
+	_sync_flier(sim)
 
 	_sync_projectiles(sim.projectiles, sim.arena)
 	_sync_debug_overlays(sim)
@@ -186,6 +275,14 @@ func _clear_children() -> void:
 	_projectile_nodes.clear()
 	_vfx_bursts.clear()
 	_hero_assembly = null
+	_karon_root = null
+	_karon_assembly = null
+	_karon_drop_shadow = null
+	_dummy_greybox = null
+	_skeleton_assembly = null
+	_flier_root = null
+	_flier_assembly = null
+	_flier_drop_shadow = null
 
 
 func _make_group(group_name: String) -> Node3D:
@@ -475,6 +572,59 @@ func _sync_hero_pose(player: PlayerController) -> void:
 		_hero_assembly.sync_from_player(player)
 
 
+func _build_karon() -> void:
+	_karon_root = Node3D.new()
+	_karon_root.name = "KaronPresentationRoot"
+	_actors_root.add_child(_karon_root)
+
+	_karon_drop_shadow = _make_ground_disc("KaronDropShadow", 0.22, Color(0.02, 0.02, 0.05, 0.58))
+	_actors_root.add_child(_karon_drop_shadow)
+
+	var asm := RiggedActorAssembly3D.new()
+	asm.name = "KaronAssembly3D"
+	_karon_root.add_child(asm)
+	if asm.setup(KARON_GLB_PATH, "Karon_", ["idle", "fly"], []):
+		_karon_assembly = asm
+		_karon_assembly.play_clip("idle", true)
+	else:
+		asm.queue_free()
+
+
+func _sync_karon(sim: EncounterSimulation) -> void:
+	if _karon_root == null or _karon_assembly == null:
+		return
+	var p: PlayerController = sim.player
+	var fwd := Vector3(p.facing_xz.x, 0.0, p.facing_xz.y)
+	if fwd.length_squared() < 0.0001:
+		fwd = Vector3(1.0, 0.0, 0.0)
+	else:
+		fwd = fwd.normalized()
+	# Anatomical left vector for a +X forward / +Y up right-handed character is -Z.
+	var left := Vector3(fwd.z, 0.0, -fwd.x)
+	var perched: bool = (p.action_state == CombatTypes.ActionState.IDLE and p.grounded)
+	var target_xz := Vector2(
+		p.foot_position.x - fwd.x * (0.48 if perched else 0.62) + left.x * (0.72 if perched else 0.62),
+		p.foot_position.z - fwd.z * (0.48 if perched else 0.62) + left.z * (0.72 if perched else 0.62)
+	)
+	var bounds: Rect2 = sim.arena.arena_xz_bounds
+	target_xz.x = clampf(target_xz.x, bounds.position.x + 0.4, bounds.end.x - 0.4)
+	target_xz.y = clampf(target_xz.y, bounds.position.y + 0.4, bounds.end.y - 0.4)
+	var ground_y: float = sim.arena.sample_ground_y_below(target_xz.x, target_xz.y, p.foot_position.y + 0.8)
+	if perched:
+		_karon_root.position = Vector3(target_xz.x, ground_y, target_xz.y)
+		_karon_assembly.play_clip("idle")
+	else:
+		var hover_y: float = maxf(ground_y + 1.05, p.foot_position.y + 1.32) + 0.09 * sin(float(sim.tick) * 0.14)
+		_karon_root.position = Vector3(target_xz.x, hover_y, target_xz.y)
+		_karon_assembly.play_clip("fly")
+	_karon_root.rotation = Vector3(0.0, CoordinateSpace.facing_xz_to_yaw_rad(p.facing_xz), 0.0)
+
+	var h_above: float = maxf(0.0, _karon_root.position.y - ground_y)
+	_karon_drop_shadow.position = Vector3(target_xz.x, ground_y + 0.025, target_xz.y)
+	var s: float = clampf(1.0 - h_above * 0.25, 0.45, 1.0)
+	_karon_drop_shadow.scale = Vector3(s, 1.0, s)
+
+
 func _build_dummy() -> void:
 	_dummy_root = Node3D.new()
 	_dummy_root.name = "DebugDummyPresentation"
@@ -486,6 +636,10 @@ func _build_dummy() -> void:
 	_dummy_break_ring = _make_ground_ring("DummyBreakRing", DebugTuning.DEBUG_DUMMY_RADIUS * 1.45, DebugTuning.DEBUG_DUMMY_RADIUS * 1.85, Color(1.0, 0.84, 0.22, 0.82))
 	_dummy_break_ring.visible = false
 	_actors_root.add_child(_dummy_break_ring)
+
+	_dummy_greybox = Node3D.new()
+	_dummy_greybox.name = "DummyGreyboxProxy"
+	_dummy_root.add_child(_dummy_greybox)
 
 	_dummy_base_mat = _make_toon_mat(Color(0.62, 0.32, 0.36, 1.0))
 	_dummy_telegraph_mat = _make_unshaded_mat(Color(1.0, 0.65, 0.18, 1.0))
@@ -500,10 +654,61 @@ func _build_dummy() -> void:
 	_dummy_mesh.mesh = cyl
 	_dummy_mesh.position = Vector3(0.0, DebugTuning.DEBUG_DUMMY_HEIGHT * 0.5, 0.0)
 	_dummy_mesh.material_override = _dummy_base_mat
-	_dummy_root.add_child(_dummy_mesh)
+	_dummy_greybox.add_child(_dummy_mesh)
 
 	# Front eye/crest facing indicator (+X) on the debug target.
-	_add_box_visual(_dummy_root, "DummyCrest", Vector3(0.35, 0.24, 0.42), Vector3(DebugTuning.DEBUG_DUMMY_RADIUS * 0.75, DebugTuning.DEBUG_DUMMY_HEIGHT * 0.72, 0.0), _make_unshaded_mat(Color(1.0, 0.82, 0.32, 1.0)))
+	_add_box_visual(_dummy_greybox, "DummyCrest", Vector3(0.35, 0.24, 0.42), Vector3(DebugTuning.DEBUG_DUMMY_RADIUS * 0.75, DebugTuning.DEBUG_DUMMY_HEIGHT * 0.72, 0.0), _make_unshaded_mat(Color(1.0, 0.82, 0.32, 1.0)))
+
+	var skel_asm := RiggedActorAssembly3D.new()
+	skel_asm.name = "SkeletonSwordsmanAssembly3D"
+	_dummy_root.add_child(skel_asm)
+	if skel_asm.setup(SKELETON_GLB_PATH, "Skeleton_", ["idle", "walk"], ["attack", "hit"]):
+		_skeleton_assembly = skel_asm
+		_skeleton_assembly.play_clip("idle", true)
+	else:
+		skel_asm.queue_free()
+
+
+func _build_flier() -> void:
+	_flier_root = Node3D.new()
+	_flier_root.name = "CaveFlierPresentationRoot"
+	_actors_root.add_child(_flier_root)
+
+	_flier_drop_shadow = _make_ground_disc("FlierDropShadow", 0.32, Color(0.02, 0.02, 0.05, 0.50))
+	_actors_root.add_child(_flier_drop_shadow)
+
+	var flier_asm := RiggedActorAssembly3D.new()
+	flier_asm.name = "FlierAssembly3D"
+	_flier_root.add_child(flier_asm)
+	if flier_asm.setup(FLIER_GLB_PATH, "Flier_", ["idle"], ["attack"]):
+		_flier_assembly = flier_asm
+		_flier_assembly.play_clip("idle", true)
+	else:
+		flier_asm.queue_free()
+
+
+func _sync_flier(sim: EncounterSimulation) -> void:
+	if _flier_root == null or _flier_assembly == null:
+		return
+	var ang: float = float(sim.tick) * 0.022
+	var fx: float = -0.4 + 1.50 * cos(ang)
+	var fz: float = -5.8 + 0.65 * sin(ang)
+	var fy: float = 2.50 + 0.16 * sin(float(sim.tick) * 0.09)
+	_flier_root.position = Vector3(fx, fy, fz)
+	var tangent := Vector2(-1.50 * sin(ang), 0.65 * cos(ang))
+	if tangent.length_squared() > 0.0001:
+		_flier_root.rotation = Vector3(0.0, CoordinateSpace.facing_xz_to_yaw_rad(tangent.normalized()), 0.0)
+
+	var phase: int = sim.tick % 240
+	if phase == 180:
+		_flier_assembly.play_clip("attack", true)
+	elif phase < 180 or phase > 218:
+		_flier_assembly.play_clip("idle")
+
+	var ground_y: float = sim.arena.sample_ground_y_below(fx, fz, fy)
+	_flier_drop_shadow.position = Vector3(fx, ground_y + 0.025, fz)
+	var s: float = clampf(1.0 - maxf(0.0, fy - ground_y) * 0.16, 0.45, 1.0)
+	_flier_drop_shadow.scale = Vector3(s, 1.0, s)
 
 
 func _build_debug_overlays() -> void:
