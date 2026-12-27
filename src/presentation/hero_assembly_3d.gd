@@ -1,12 +1,14 @@
 class_name HeroAssembly3D
 extends Node3D
-## Engine-assembled 3D hero scene separated from imported debug_hero.glb per docs/ENGINEERING.md.
-## Holds NPR cel-shaded ShaderMaterial overrides, animation loop policy, and hot-swappable
-## WeaponSocket / ShieldSocket equipment bindings so Blender .glb reimports preserve configuration.
+## Engine-assembled 3D hero scene separated from imported hero_basic.glb per docs/ENGINEERING.md.
+## Holds NPR cel-shaded ShaderMaterial overrides (keyed by HeroBasic_ material prefixes), animation
+## loop policy, and hot-swappable WeaponSocket / ShieldSocket equipment bindings so Blender .glb
+## reimports preserve configuration.
 
-const HERO_GLB_PATH: String = "res://assets/models/debug_hero/debug_hero.glb"
-const NPR_TOON_SHADER_PATH: String = "res://src/presentation/npr_toon.gdshader"
-const NPR_OUTLINE_SHADER_PATH: String = "res://src/presentation/npr_outline.gdshader"
+const HERO_GLB_PATH: String = "res://assets/models/hero_basic/hero_basic.glb"
+const DEBUG_HERO_GLB_PATH: String = "res://assets/models/debug_hero/debug_hero.glb"
+const NPR_TOON_SHADER_PATH: String = NprMaterialLibrary.NPR_TOON_SHADER_PATH
+const NPR_OUTLINE_SHADER_PATH: String = NprMaterialLibrary.NPR_OUTLINE_SHADER_PATH
 
 const WEAPON_ASSET_PATHS: Dictionary = {
 	"debug_sword_v1": "res://assets/models/debug_equipment/debug_sword_v1.glb",
@@ -21,6 +23,7 @@ const SHIELD_ASSET_PATHS: Dictionary = {
 const LOOPING_CLIPS: Array[String] = ["idle", "run", "guard"]
 const ONESHOT_CLIPS: Array[String] = ["jump", "attack"]
 
+var _loaded_glb_path: String = ""
 var _model_instance: Node3D
 var _skeleton: Skeleton3D
 var _anim_player: AnimationPlayer
@@ -33,19 +36,18 @@ var _current_anim: String = ""
 var _equipped_weapon_id: String = ""
 var _equipped_shield_id: String = ""
 var _missing_asset_ids: Array[String] = []
+var _material_names: Array[String] = []
+var _prefix_mismatches: Array[String] = []
+var _normal_overrides: Dictionary = {}
 
-var _toon_shader: Shader
-var _outline_shader: Shader
 
-
-func setup() -> bool:
+func setup(glb_path: String = HERO_GLB_PATH) -> bool:
 	_clear_assembly()
-	_toon_shader = ResourceLoader.load(NPR_TOON_SHADER_PATH) as Shader
-	_outline_shader = ResourceLoader.load(NPR_OUTLINE_SHADER_PATH) as Shader
+	_loaded_glb_path = glb_path
 
-	if not ResourceLoader.exists(HERO_GLB_PATH):
+	if not ResourceLoader.exists(glb_path):
 		return false
-	var packed := ResourceLoader.load(HERO_GLB_PATH) as PackedScene
+	var packed := ResourceLoader.load(glb_path) as PackedScene
 	if packed == null:
 		return false
 	var inst := packed.instantiate() as Node3D
@@ -59,7 +61,11 @@ func setup() -> bool:
 	_anim_player = _find_animation_player(inst)
 
 	_configure_animation_loops()
-	_apply_npr_material_overrides(inst)
+	var expected_prefix: String = "HeroBasic_" if glb_path == HERO_GLB_PATH else ""
+	var report: Dictionary = NprMaterialLibrary.apply_to_subtree(inst, expected_prefix, _fallback_color_for_mesh)
+	_material_names = report["material_names"]
+	_prefix_mismatches = report["prefix_mismatches"]
+	_normal_overrides = report["normal_overrides"]
 	_bind_equipment_sockets()
 	equip_weapon("debug_sword_v1")
 	equip_shield("debug_shield_v1")
@@ -70,12 +76,67 @@ func is_loaded() -> bool:
 	return _model_instance != null and _skeleton != null
 
 
+func get_loaded_glb_path() -> String:
+	return _loaded_glb_path
+
+
 func get_skeleton() -> Skeleton3D:
 	return _skeleton
 
 
 func get_animation_player() -> AnimationPlayer:
 	return _anim_player
+
+
+func get_weapon_attachment() -> BoneAttachment3D:
+	return _weapon_attachment
+
+
+func get_shield_attachment() -> BoneAttachment3D:
+	return _shield_attachment
+
+
+func get_material_names() -> Array[String]:
+	return _material_names.duplicate()
+
+
+func get_prefix_mismatches() -> Array[String]:
+	return _prefix_mismatches.duplicate()
+
+
+func has_all_npr_overrides() -> bool:
+	if _normal_overrides.is_empty():
+		return false
+	for mi: Variant in _normal_overrides.keys():
+		var mesh_inst := mi as MeshInstance3D
+		if mesh_inst == null or mesh_inst.mesh == null:
+			continue
+		for surf_idx: int in range(mesh_inst.mesh.get_surface_count()):
+			if not (mesh_inst.get_surface_override_material(surf_idx) is ShaderMaterial):
+				return false
+	return true
+
+
+func compute_local_aabb() -> AABB:
+	var combined := AABB()
+	var has_any := false
+	for mi: Variant in _normal_overrides.keys():
+		var mesh_inst := mi as MeshInstance3D
+		if mesh_inst == null:
+			continue
+		var xf := Transform3D.IDENTITY
+		var cur: Node = mesh_inst
+		while cur != null and cur != self:
+			if cur is Node3D:
+				xf = (cur as Node3D).transform * xf
+			cur = cur.get_parent()
+		var box: AABB = xf * mesh_inst.get_aabb()
+		if not has_any:
+			combined = box
+			has_any = true
+		else:
+			combined = combined.merge(box)
+	return combined
 
 
 func get_equipped_weapon_id() -> String:
@@ -164,25 +225,7 @@ func reset_pose(player: PlayerController) -> void:
 
 
 func make_npr_material(albedo: Color, rim_strength: float = 0.28, with_outline: bool = true, outline_width: float = 0.013) -> Material:
-	if _toon_shader == null:
-		var fallback := StandardMaterial3D.new()
-		fallback.albedo_color = albedo
-		fallback.diffuse_mode = BaseMaterial3D.DIFFUSE_TOON
-		fallback.specular_mode = BaseMaterial3D.SPECULAR_TOON
-		fallback.roughness = 0.85
-		return fallback
-
-	var mat := ShaderMaterial.new()
-	mat.shader = _toon_shader
-	mat.set_shader_parameter("albedo_color", albedo)
-	mat.set_shader_parameter("rim_strength", rim_strength)
-	if with_outline and _outline_shader != null:
-		var outline := ShaderMaterial.new()
-		outline.shader = _outline_shader
-		outline.set_shader_parameter("outline_color", Color(0.05, 0.04, 0.07, 1.0))
-		outline.set_shader_parameter("outline_width", outline_width)
-		mat.next_pass = outline
-	return mat
+	return NprMaterialLibrary.make_npr_material(albedo, rim_strength, with_outline, outline_width)
 
 
 func _clear_assembly() -> void:
@@ -199,6 +242,9 @@ func _clear_assembly() -> void:
 	_equipped_weapon_id = ""
 	_equipped_shield_id = ""
 	_missing_asset_ids.clear()
+	_material_names.clear()
+	_prefix_mismatches.clear()
+	_normal_overrides.clear()
 
 
 func _configure_animation_loops() -> void:
@@ -251,39 +297,12 @@ func _instantiate_equipment_glb(item_id: String, asset_path: String) -> Node3D:
 		return null
 	var inst := packed.instantiate() as Node3D
 	if inst != null:
-		_apply_npr_to_equipment(inst)
+		NprMaterialLibrary.apply_to_subtree(inst, "", _fallback_color_for_equipment)
 	return inst
 
 
-func _apply_npr_material_overrides(node: Node) -> void:
-	if node is MeshInstance3D:
-		var mi := node as MeshInstance3D
-		if mi.mesh != null:
-			for surf_idx: int in range(mi.mesh.get_surface_count()):
-				var src_mat: Material = mi.mesh.surface_get_material(surf_idx)
-				var base_col: Color = _extract_albedo(src_mat, _fallback_color_for_mesh(mi.name))
-				var rim: float = 0.42 if mi.name.containsn("Hair") or mi.name.containsn("Ribbon") else 0.26
-				mi.set_surface_override_material(surf_idx, make_npr_material(base_col, rim, true, 0.012))
-	for child: Node in node.get_children():
-		_apply_npr_material_overrides(child)
-
-
-func _apply_npr_to_equipment(node: Node) -> void:
-	if node is MeshInstance3D:
-		var mi := node as MeshInstance3D
-		if mi.mesh != null:
-			for surf_idx: int in range(mi.mesh.get_surface_count()):
-				var src_mat: Material = mi.mesh.surface_get_material(surf_idx)
-				var base_col: Color = _extract_albedo(src_mat, Color(0.82, 0.85, 0.90, 1.0))
-				mi.set_surface_override_material(surf_idx, make_npr_material(base_col, 0.36, true, 0.009))
-	for child: Node in node.get_children():
-		_apply_npr_to_equipment(child)
-
-
-func _extract_albedo(mat: Material, fallback: Color) -> Color:
-	if mat is StandardMaterial3D:
-		return (mat as StandardMaterial3D).albedo_color
-	return fallback
+func _fallback_color_for_equipment(_mesh_name: String) -> Color:
+	return Color(0.82, 0.85, 0.90, 1.0)
 
 
 func _fallback_color_for_mesh(mesh_name: String) -> Color:

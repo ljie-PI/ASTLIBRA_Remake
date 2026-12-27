@@ -22,8 +22,8 @@ func _initialize() -> void:
 
 	var asm := packed.instantiate() as HeroAssembly3D
 	root.add_child(asm)
-	if not asm.setup():
-		push_error("REIMPORT FAIL: HeroAssembly3D.setup() returned false")
+	if not asm.setup(HeroAssembly3D.DEBUG_HERO_GLB_PATH):
+		push_error("REIMPORT FAIL: HeroAssembly3D.setup(DEBUG_HERO_GLB_PATH) returned false")
 		quit(1)
 		return
 

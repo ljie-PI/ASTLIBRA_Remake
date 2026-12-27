@@ -325,46 +325,171 @@ func _test_deterministic_replay_and_reset() -> bool:
 	return true
 
 
-func _test_glb_import_rig_and_animations() -> bool:
-	_assert_true(ResourceLoader.exists(Presentation3D.DEBUG_HERO_GLB_PATH), "debug_hero.glb must exist in res://assets/models/debug_hero/")
-	var packed := ResourceLoader.load(Presentation3D.DEBUG_HERO_GLB_PATH) as PackedScene
-	_assert_true(packed != null, "debug_hero.glb must load as PackedScene")
+func _verify_glb_common(
+	path: String,
+	required_bones: Array[String],
+	required_clips: Array[String],
+	expected_mat_prefix: String
+) -> Dictionary:
+	_assert_true(ResourceLoader.exists(path), "%s must exist" % path)
+	var packed := ResourceLoader.load(path) as PackedScene
+	_assert_true(packed != null, "%s must load as PackedScene" % path)
 	if packed == null:
-		return true
-
+		return {}
 	var inst := packed.instantiate() as Node3D
-	_assert_true(inst != null, "debug_hero.glb must instantiate as Node3D")
+	_assert_true(inst != null, "%s must instantiate as Node3D" % path)
 	if inst == null:
-		return true
+		return {}
 
 	var skel := _find_node_by_type(inst, "Skeleton3D") as Skeleton3D
-	_assert_true(skel != null, "imported glb must contain Skeleton3D")
+	_assert_true(skel != null, "%s must contain Skeleton3D" % path)
 	if skel != null:
-		for bone_name: String in ["Root", "Pelvis", "Spine", "Head", "Ribbon_L", "Ribbon_R", "WeaponSocket", "ShieldSocket", "Leg_L", "Leg_R"]:
-			_assert_true(skel.find_bone(bone_name) != -1, "glb skeleton missing required bone '%s'" % bone_name)
+		for bone_name: String in required_bones:
+			_assert_true(skel.find_bone(bone_name) != -1, "%s missing required bone '%s'" % [path, bone_name])
+		var root_idx: int = skel.find_bone("Root")
+		if root_idx != -1:
+			var root_pose: Transform3D = skel.get_bone_global_rest(root_idx)
+			_assert_approx(root_pose.origin.length(), 0.0, 0.001, "%s Root bone must sit at (0,0,0)" % path)
 
-		# Verify true right-handed 3D anatomy in Godot coordinates (+X forward, +Y up, +Z right, -Z left).
-		var root_pose: Transform3D = skel.get_bone_global_rest(skel.find_bone("Root"))
-		var weapon_pose: Transform3D = skel.get_bone_global_rest(skel.find_bone("WeaponSocket"))
-		var shield_pose: Transform3D = skel.get_bone_global_rest(skel.find_bone("ShieldSocket"))
-		_assert_approx(root_pose.origin.length(), 0.0, 0.001, "Root bone rest origin must sit strictly at foot baseline (0,0,0)")
-		_assert_true(weapon_pose.origin.z > 0.1, "WeaponSocket must sit on anatomical right side (+Z in Godot)")
-		_assert_true(shield_pose.origin.z < -0.1, "ShieldSocket must sit on anatomical left side (-Z in Godot)")
-
-	var anim_player := _find_node_by_type(inst, "AnimationPlayer") as AnimationPlayer
-	_assert_true(anim_player != null, "imported glb must contain AnimationPlayer")
-	if anim_player != null:
-		for clip_name: String in ["idle", "run", "jump", "attack", "guard"]:
-			_assert_true(anim_player.has_animation(clip_name), "glb AnimationPlayer missing animation '%s' (has: %s)" % [clip_name, str(anim_player.get_animation_list())])
-			var anim: Animation = anim_player.get_animation(clip_name)
+	var ap := _find_node_by_type(inst, "AnimationPlayer") as AnimationPlayer
+	_assert_true(ap != null, "%s must contain AnimationPlayer" % path)
+	if ap != null:
+		for clip_name: String in required_clips:
+			_assert_true(ap.has_animation(clip_name), "%s missing animation '%s' (has: %s)" % [path, clip_name, str(ap.get_animation_list())])
+			var anim: Animation = ap.get_animation(clip_name)
 			if anim != null:
-				# Verify Root bone has no position drift tracks (all locomotion belongs to simulation).
 				for tr_idx: int in range(anim.get_track_count()):
 					if anim.track_get_type(tr_idx) == Animation.TYPE_POSITION_3D:
 						var tr_path: String = str(anim.track_get_path(tr_idx))
-						_assert_true(not tr_path.ends_with(":Root"), "clip '%s' must not translate Root bone (%s)" % [clip_name, tr_path])
+						_assert_true(not tr_path.ends_with(":Root"), "%s clip '%s' must not translate Root (%s)" % [path, clip_name, tr_path])
 
-	inst.free()
+	# Verify material prefixes and local AABB.
+	var meshes: Array[MeshInstance3D] = []
+	_collect_meshes(inst, meshes)
+	_assert_true(not meshes.is_empty(), "%s must contain at least one MeshInstance3D" % path)
+	var combined := AABB()
+	var has_box := false
+	for mi: MeshInstance3D in meshes:
+		var box: AABB = mi.transform * mi.get_aabb()
+		if not has_box:
+			combined = box
+			has_box = true
+		else:
+			combined = combined.merge(box)
+		if mi.mesh != null and not expected_mat_prefix.is_empty():
+			for s: int in range(mi.mesh.get_surface_count()):
+				var mat: Material = mi.mesh.surface_get_material(s)
+				var mname: String = mat.resource_name if mat != null else ""
+				_assert_true(mname.begins_with(expected_mat_prefix), "%s mesh %s surface %d material '%s' must start with '%s'" % [path, mi.name, s, mname, expected_mat_prefix])
+
+	return {"inst": inst, "skel": skel, "aabb": combined}
+
+
+func _collect_meshes(node: Node, out: Array[MeshInstance3D]) -> void:
+	if node is MeshInstance3D:
+		out.append(node as MeshInstance3D)
+	for child: Node in node.get_children():
+		_collect_meshes(child, out)
+
+
+func _test_glb_import_rig_and_animations() -> bool:
+	# 1. Legacy debug_hero.glb (retained for Blender->Godot reimport probe).
+	var dbg: Dictionary = _verify_glb_common(
+		Presentation3D.DEBUG_HERO_GLB_PATH,
+		["Root", "Pelvis", "Spine", "Head", "Ribbon_L", "Ribbon_R", "WeaponSocket", "ShieldSocket", "Leg_L", "Leg_R"],
+		["idle", "run", "jump", "attack", "guard"],
+		""
+	)
+	if dbg.has("skel") and dbg["skel"] != null:
+		var dskel: Skeleton3D = dbg["skel"]
+		_assert_true(dskel.get_bone_global_rest(dskel.find_bone("WeaponSocket")).origin.z > 0.1, "debug_hero WeaponSocket must sit on +Z")
+		_assert_true(dskel.get_bone_global_rest(dskel.find_bone("ShieldSocket")).origin.z < -0.1, "debug_hero ShieldSocket must sit on -Z")
+	if dbg.has("inst"):
+		(dbg["inst"] as Node).free()
+
+	# 2. hero_basic.glb: 14 bones, +X facing, 1.62 m height, HeroBasic_ prefix, socket basis identity.
+	var hero: Dictionary = _verify_glb_common(
+		Presentation3D.HERO_BASIC_GLB_PATH,
+		["Root", "Pelvis", "Spine", "Head", "Ribbon_L", "Ribbon_R", "Arm_R", "Hand_R", "WeaponSocket", "Arm_L", "Hand_L", "ShieldSocket", "Leg_L", "Leg_R"],
+		["idle", "run", "jump", "attack", "guard"],
+		"HeroBasic_"
+	)
+	var hero_height: float = 0.0
+	if hero.has("skel") and hero["skel"] != null:
+		var hskel: Skeleton3D = hero["skel"]
+		var wp: Transform3D = hskel.get_bone_global_rest(hskel.find_bone("WeaponSocket"))
+		var sp: Transform3D = hskel.get_bone_global_rest(hskel.find_bone("ShieldSocket"))
+		var rl: Transform3D = hskel.get_bone_global_rest(hskel.find_bone("Ribbon_L"))
+		var rr: Transform3D = hskel.get_bone_global_rest(hskel.find_bone("Ribbon_R"))
+		_assert_true(wp.origin.z > 0.1 and wp.basis.x.dot(Vector3.RIGHT) > 0.99 and wp.basis.y.dot(Vector3.UP) > 0.99, "hero_basic WeaponSocket must be on +Z with upright +X basis")
+		_assert_true(sp.origin.z < -0.1 and sp.basis.x.dot(Vector3.RIGHT) > 0.99 and sp.basis.y.dot(Vector3.UP) > 0.99, "hero_basic ShieldSocket must be on -Z with upright +X basis")
+		_assert_true(rl.origin.x < -0.05 and rl.origin.z < 0.0 and rr.origin.z > 0.0, "hero_basic ribbons must sit behind head (-X) with L=-Z / R=+Z")
+		var haabb: AABB = hero["aabb"]
+		hero_height = haabb.size.y
+		_assert_approx(haabb.position.y, 0.0, 0.01, "hero_basic soles must rest on Y = 0")
+		_assert_approx(hero_height, 1.62, 0.03, "hero_basic height must be ~1.62 m")
+	if hero.has("inst"):
+		(hero["inst"] as Node).free()
+
+	# 3. karon.glb: 12 bones, 2 loops (idle, fly), Karon_ prefix, ~0.44 m (27% of hero).
+	var karon: Dictionary = _verify_glb_common(
+		Presentation3D.KARON_GLB_PATH,
+		["Root", "Body", "Head", "Tail", "Wing_L", "Wing_L_Mid", "Wing_L_Tip", "Wing_R", "Wing_R_Mid", "Wing_R_Tip", "Leg_L", "Leg_R"],
+		["idle", "fly"],
+		"Karon_"
+	)
+	if karon.has("skel") and karon["skel"] != null:
+		var kskel: Skeleton3D = karon["skel"]
+		_assert_true(kskel.get_bone_global_rest(kskel.find_bone("Head")).origin.x > 0.0, "karon Head must face +X")
+		_assert_true(kskel.get_bone_global_rest(kskel.find_bone("Tail")).origin.x < 0.0, "karon Tail must sit on -X")
+		_assert_true(kskel.get_bone_global_rest(kskel.find_bone("Wing_L_Tip")).origin.z < -0.03, "karon left wing must sit on -Z")
+		_assert_true(kskel.get_bone_global_rest(kskel.find_bone("Wing_R_Tip")).origin.z > 0.03, "karon right wing must sit on +Z")
+		var kaabb: AABB = karon["aabb"]
+		_assert_approx(kaabb.position.y, 0.0, 0.01, "karon claws must rest on Y = 0")
+		_assert_approx(kaabb.size.y, 0.44, 0.03, "karon standing height must be ~0.44 m")
+		if hero_height > 0.1:
+			var ratio: float = kaabb.size.y / hero_height
+			_assert_true(ratio >= 0.24 and ratio <= 0.30, "karon-to-hero height ratio must stay ~27%% (actual=%.3f)" % ratio)
+	if karon.has("inst"):
+		(karon["inst"] as Node).free()
+
+	# 4. enemy_skeleton_swordsman.glb: 17 bones, WeaponSocket child of Hand_R, 4 clips, Skeleton_ prefix.
+	var skel_res: Dictionary = _verify_glb_common(
+		Presentation3D.SKELETON_GLB_PATH,
+		["Root", "Pelvis", "Spine", "Head", "Arm_R", "Forearm_R", "Hand_R", "WeaponSocket", "Arm_L", "Leg_L", "Leg_R"],
+		["idle", "walk", "attack", "hit"],
+		"Skeleton_"
+	)
+	if skel_res.has("skel") and skel_res["skel"] != null:
+		var eskel: Skeleton3D = skel_res["skel"]
+		var ws_idx: int = eskel.find_bone("WeaponSocket")
+		var hr_idx: int = eskel.find_bone("Hand_R")
+		_assert_eq(eskel.get_bone_parent(ws_idx), hr_idx, "skeleton WeaponSocket must be child of Hand_R")
+		var swp: Transform3D = eskel.get_bone_global_rest(ws_idx)
+		_assert_true(swp.origin.z > 0.1 and swp.basis.y.dot(Vector3.UP) > 0.99, "skeleton WeaponSocket must sit on +Z with upright tail")
+		var saabb: AABB = skel_res["aabb"]
+		_assert_approx(saabb.position.y, 0.0, 0.01, "skeleton feet must rest on Y = 0")
+		_assert_approx(saabb.size.y, 1.62, 0.04, "skeleton height must be ~1.62 m")
+	if skel_res.has("inst"):
+		(skel_res["inst"] as Node).free()
+
+	# 5. enemy_flier.glb: 10 bones, 2 clips (idle, attack), Flier_ prefix, belly bottom at Y = 0.
+	var flier_res: Dictionary = _verify_glb_common(
+		Presentation3D.FLIER_GLB_PATH,
+		["Root", "Body", "Head", "Tail", "Wing_L_1", "Wing_L_2", "Wing_L_3", "Wing_R_1", "Wing_R_2", "Wing_R_3"],
+		["idle", "attack"],
+		"Flier_"
+	)
+	if flier_res.has("skel") and flier_res["skel"] != null:
+		var fskel: Skeleton3D = flier_res["skel"]
+		_assert_true(fskel.get_bone_global_rest(fskel.find_bone("Head")).origin.x > 0.05, "flier Head must face +X")
+		_assert_true(fskel.get_bone_global_rest(fskel.find_bone("Tail")).origin.x < -0.05, "flier Tail must sit on -X")
+		_assert_true(fskel.get_bone_global_rest(fskel.find_bone("Wing_L_3")).origin.z < -0.15, "flier left wing must extend to -Z")
+		_assert_true(fskel.get_bone_global_rest(fskel.find_bone("Wing_R_3")).origin.z > 0.15, "flier right wing must extend to +Z")
+		var faabb: AABB = flier_res["aabb"]
+		_assert_approx(faabb.position.y, 0.0, 0.01, "flier belly bottom must sit at Y = 0")
+	if flier_res.has("inst"):
+		(flier_res["inst"] as Node).free()
 	return true
 
 
@@ -377,9 +502,23 @@ func _test_hero_assembly_npr_loops_and_equip_swap() -> bool:
 
 	var asm := packed.instantiate() as HeroAssembly3D
 	root.add_child(asm)
-	_assert_true(asm.setup(), "HeroAssembly3D.setup() must load debug_hero.glb and equipment")
+	_assert_true(asm.setup(), "HeroAssembly3D.setup() must load hero_basic.glb and equipment")
+	_assert_eq(asm.get_loaded_glb_path(), HeroAssembly3D.HERO_GLB_PATH, "HeroAssembly3D must default to hero_basic.glb")
+	_assert_eq(asm.get_prefix_mismatches().size(), 0, "hero_basic surfaces must all match HeroBasic_ material prefix")
+	_assert_true(asm.has_all_npr_overrides(), "hero_basic surfaces must all use NPR ShaderMaterial")
 	_assert_eq(asm.get_equipped_weapon_id(), "debug_sword_v1", "default equipped weapon must be debug_sword_v1")
 	_assert_eq(asm.get_equipped_shield_id(), "debug_shield_v1", "default equipped shield must be debug_shield_v1")
+	_assert_true(asm.get_weapon_attachment() != null and asm.get_weapon_attachment().bone_name == "WeaponSocket", "WeaponSocket attachment must bind to WeaponSocket")
+	_assert_true(asm.get_shield_attachment() != null and asm.get_shield_attachment().bone_name == "ShieldSocket", "ShieldSocket attachment must bind to ShieldSocket")
+
+	# Verify recessed facial feature disables inverted-hull outline while body keeps outline pass.
+	var head_mesh: MeshInstance3D = asm._find_mesh_named(asm, "HeroBasic_Head")
+	_assert_true(head_mesh != null, "HeroBasic_Head mesh must exist")
+	if head_mesh != null and head_mesh.mesh.get_surface_count() >= 2:
+		var skin_mat := head_mesh.get_surface_override_material(0) as ShaderMaterial
+		var feat_mat := head_mesh.get_surface_override_material(1) as ShaderMaterial
+		_assert_true(skin_mat != null and skin_mat.next_pass is ShaderMaterial, "HeroBasic_Skin must keep NPR outline pass")
+		_assert_true(feat_mat != null and feat_mat.next_pass == null, "HeroBasic_Feature must omit outline pass so eyes stay crisp")
 
 	# Verify animation loop policy configured by engine assembly.
 	var ap := asm.get_animation_player()
@@ -399,6 +538,45 @@ func _test_hero_assembly_npr_loops_and_equip_swap() -> bool:
 	# Verify missing equipment asset records ID gracefully without crashing.
 	_assert_true(not asm.equip_weapon("missing_test_blade"), "missing weapon asset must return false")
 	_assert_true(asm.get_missing_asset_ids().has("missing_test_blade"), "missing asset ID must be recorded")
+
+	# Verify RiggedActorAssembly3D for karon, skeleton, and flier (NPR prefixes, loops, dark-scene rim, visual states).
+	var karon_asm := RiggedActorAssembly3D.new()
+	root.add_child(karon_asm)
+	_assert_true(karon_asm.setup(Presentation3D.KARON_GLB_PATH, "Karon_", ["idle", "fly"], []), "Karon assembly must load")
+	_assert_eq(karon_asm.get_prefix_mismatches().size(), 0, "Karon materials must all start with Karon_")
+	_assert_true(karon_asm.has_all_npr_overrides(), "Karon surfaces must all use NPR ShaderMaterial")
+	_assert_eq(karon_asm.get_animation_player().get_animation("idle").loop_mode, Animation.LOOP_LINEAR, "karon idle must loop")
+	_assert_eq(karon_asm.get_animation_player().get_animation("fly").loop_mode, Animation.LOOP_LINEAR, "karon fly must loop")
+	var karon_profile: Dictionary = NprMaterialLibrary.resolve_profile("Karon_Body", Color(0.13, 0.13, 0.16, 1.0))
+	_assert_true(float(karon_profile["rim_strength"]) >= 0.80 and float(karon_profile["outline_width"]) <= 0.006, "Karon dark feathers must get strong rim and thin outline for cave readability")
+	_assert_true(not bool(NprMaterialLibrary.resolve_profile("Karon_Eye", Color(0.04, 0.04, 0.05, 1.0))["with_outline"]), "Karon_Eye must disable outline")
+	root.remove_child(karon_asm)
+	karon_asm.free()
+
+	var skel_asm := RiggedActorAssembly3D.new()
+	root.add_child(skel_asm)
+	_assert_true(skel_asm.setup(Presentation3D.SKELETON_GLB_PATH, "Skeleton_", ["idle", "walk"], ["attack", "hit"]), "Skeleton assembly must load")
+	_assert_eq(skel_asm.get_prefix_mismatches().size(), 0, "Skeleton materials must all start with Skeleton_")
+	_assert_true(skel_asm.has_all_npr_overrides(), "Skeleton surfaces must all use NPR ShaderMaterial")
+	_assert_true(skel_asm.get_weapon_attachment() != null and skel_asm.get_weapon_attachment().bone_name == "WeaponSocket", "Skeleton assembly must expose WeaponSocket attachment")
+	_assert_eq(skel_asm.get_animation_player().get_animation("walk").loop_mode, Animation.LOOP_LINEAR, "skeleton walk must loop")
+	_assert_eq(skel_asm.get_animation_player().get_animation("attack").loop_mode, Animation.LOOP_NONE, "skeleton attack must be one-shot")
+	skel_asm.set_visual_state("hit")
+	skel_asm.set_visual_state("broken")
+	skel_asm.set_visual_state("normal")
+	_assert_true(skel_asm.has_all_npr_overrides(), "Skeleton must restore NPR ShaderMaterial after feedback state cycle")
+	root.remove_child(skel_asm)
+	skel_asm.free()
+
+	var flier_asm := RiggedActorAssembly3D.new()
+	root.add_child(flier_asm)
+	_assert_true(flier_asm.setup(Presentation3D.FLIER_GLB_PATH, "Flier_", ["idle"], ["attack"]), "Flier assembly must load")
+	_assert_eq(flier_asm.get_prefix_mismatches().size(), 0, "Flier materials must all start with Flier_")
+	_assert_true(flier_asm.has_all_npr_overrides(), "Flier surfaces must all use NPR ShaderMaterial")
+	_assert_eq(flier_asm.get_animation_player().get_animation("idle").loop_mode, Animation.LOOP_LINEAR, "flier idle must loop")
+	_assert_eq(flier_asm.get_animation_player().get_animation("attack").loop_mode, Animation.LOOP_NONE, "flier attack must be one-shot")
+	root.remove_child(flier_asm)
+	flier_asm.free()
 
 	root.remove_child(asm)
 	asm.free()
@@ -421,10 +599,20 @@ func _test_presentation_and_camera_invariance() -> bool:
 	var run_glb_persp := scene.run_scripted_replay(frames, Presentation3D.ModelMode.RIGGED_GLB, true, CameraRig.CameraMode.ISO_PERSP_45)
 
 	_assert_true(bool(run_glb_ortho["glb_loaded"]), "Presentation3D must load HeroAssembly3D in RIGGED_GLB mode")
+	_assert_true(scene.presentation.has_all_models_loaded(), "Presentation3D must load all four GLB actors (hero_basic, karon, skeleton, flier)")
+	_assert_true(scene.presentation.get_karon_assembly() != null and scene.presentation.get_karon_assembly().is_loaded(), "Karon must be mounted in cave greybox")
+	_assert_true(scene.presentation.get_skeleton_assembly() != null and scene.presentation.get_skeleton_assembly().is_loaded(), "Skeleton swordsman must replace greybox target in RIGGED_GLB mode")
+	_assert_true(scene.presentation.get_flier_assembly() != null and scene.presentation.get_flier_assembly().is_loaded(), "Flier must be mounted in cave greybox")
 
 	_assert_eq(run_box_ortho["sha256"], run_box_novfx["sha256"], "VFX ON vs OFF must produce identical replay SHA-256")
-	_assert_eq(run_box_ortho["sha256"], run_glb_ortho["sha256"], "Greybox vs GLB model must produce identical replay SHA-256")
+	_assert_eq(run_box_ortho["sha256"], run_glb_ortho["sha256"], "Greybox vs 4-model RIGGED_GLB must produce identical replay SHA-256")
 	_assert_eq(run_box_ortho["sha256"], run_glb_persp["sha256"], "45-deg Ortho vs 45-deg Persp camera must produce identical replay SHA-256")
+
+	# Verify model mode visibility toggling hides/shows all four GLB assemblies cleanly.
+	scene.presentation.set_model_mode(Presentation3D.ModelMode.GREYBOX_BOX)
+	_assert_true(not scene.presentation.get_skeleton_assembly().visible, "GREYBOX_BOX mode must hide skeleton GLB")
+	_assert_true(not scene.presentation._karon_root.visible, "GREYBOX_BOX mode must hide karon GLB")
+	_assert_true(not scene.presentation._flier_root.visible, "GREYBOX_BOX mode must hide flier GLB")
 
 	# Verify break + equipment swap replay produces identical SHA-256 across Greybox and GLB, and updates assembly gear.
 	var brk_frames := EncounterSimulation.build_break_punish_replay()
@@ -443,6 +631,7 @@ func _test_presentation_and_camera_invariance() -> bool:
 	_assert_eq(scene.hud.get_active_callout_count(), 0, "reset_encounter must clear projected HUD callouts")
 	if asm != null:
 		_assert_eq(asm.get_equipped_weapon_id(), "debug_sword_v1", "reset_encounter must restore default weapon visual")
+	_assert_eq(scene.presentation.get_karon_assembly().get_current_anim(), "idle", "reset_encounter must perch karon in idle pose")
 
 	root.remove_child(scene)
 	scene.free()
