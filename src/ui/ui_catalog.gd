@@ -104,30 +104,33 @@ static func items() -> Array:
 	# Grid order as seen in B @ 0:13-0:22: row 1 = three keys, 木箭, 刺刺果, two scrolls; row 2 = four scrolls, 魔导水晶.
 	# "new" marks the blue "新" badge. Its brightness animates in the recording, so "new_dim" is only a static
 	# approximation of the frames where the badge is faint (木箭, 魔导水晶); the meaning is unverified.
+	# "ornate" marks the gold corner-ornament detail icon frame observed in B @ 0:10.25-0:22.25:
+	# keys, 木箭, 刺刺果 use the plain bevel frame; all seven scrolls and 魔导水晶 use the ornate frame.
+	# The underlying rule (rarity / category / item kind) is UNVERIFIED — tagged per observed item only.
 	return [
-		{"name": "铜宝箱的钥匙", "icon": "key_copper", "count": 50, "usable": true, "shortcut": "B", "new": true,
+		{"name": "铜宝箱的钥匙", "icon": "key_copper", "count": 50, "usable": true, "shortcut": "B", "new": true, "ornate": false,
 			"desc": ["能够打开敌人掉落箱子的神奇钥匙。", "可以打开铜宝箱。"], "source": "B @ 0:10.25"},
-		{"name": "银宝箱的钥匙", "icon": "key_silver", "count": 50, "usable": true, "shortcut": "B", "new": true,
+		{"name": "银宝箱的钥匙", "icon": "key_silver", "count": 50, "usable": true, "shortcut": "B", "new": true, "ornate": false,
 			"desc": ["能够打开敌人掉落箱子的神奇钥匙。", "可以打开银宝箱。"], "source": "B @ 0:11.5"},
-		{"name": "金宝箱的钥匙", "icon": "key_gold", "count": 50, "usable": true, "shortcut": "B", "new": true,
+		{"name": "金宝箱的钥匙", "icon": "key_gold", "count": 50, "usable": true, "shortcut": "B", "new": true, "ornate": false,
 			"desc": ["能够打开敌人掉落箱子的神奇钥匙。", "可以打开金宝箱。"], "source": "B @ 0:12.25"},
-		{"name": "木箭", "icon": "arrow", "count": 81, "usable": true, "shortcut": "B", "new": true, "new_dim": true,
+		{"name": "木箭", "icon": "arrow", "count": 81, "usable": true, "shortcut": "B", "new": true, "new_dim": true, "ornate": false,
 			"desc": ["结实的木箭。", "与弓等道具搭配使用。"], "source": "B @ 0:13.25"},
-		{"name": "刺刺果", "icon": "fruit", "count": 20, "usable": true, "shortcut": "A", "new": true,
+		{"name": "刺刺果", "icon": "fruit", "count": 20, "usable": true, "shortcut": "A", "new": true, "ornate": false,
 			"desc": ["回复300点体力。", "吃的时候要多加注意，超级好吃。"], "source": "B @ 0:14.25"},
-		{"name": "飞剑的奥义卷轴", "icon": "scroll", "count": -1, "usable": false, "shortcut": "",
+		{"name": "飞剑的奥义卷轴", "icon": "scroll", "count": -1, "usable": false, "shortcut": "", "ornate": true,
 			"desc": ["飞剑的奥义卷轴。", "打开后可查看内容。"], "source": "B @ 0:15"},
-		{"name": "破甲的奥义卷轴", "icon": "scroll", "count": -1, "usable": false, "shortcut": "",
+		{"name": "破甲的奥义卷轴", "icon": "scroll", "count": -1, "usable": false, "shortcut": "", "ornate": true,
 			"desc": ["破甲扣杀的奥义卷轴。", "打开后可浏览详情。"], "source": "B @ 0:16.25"},
-		{"name": "闪避的奥义卷轴", "icon": "scroll", "count": -1, "usable": false, "shortcut": "", "new": true,
+		{"name": "闪避的奥义卷轴", "icon": "scroll", "count": -1, "usable": false, "shortcut": "", "new": true, "ornate": true,
 			"desc": ["后跳的奥义卷轴。", "打开后可查看内容。"], "source": "B @ 0:22.25"},
-		{"name": "空剑的奥义卷轴", "icon": "scroll", "count": -1, "usable": false, "shortcut": "", "new": true,
+		{"name": "空剑的奥义卷轴", "icon": "scroll", "count": -1, "usable": false, "shortcut": "", "new": true, "ornate": true,
 			"desc": ["空剑的奥义卷轴。", "打开后可浏览详情。"], "source": "B @ 0:21"},
-		{"name": "龙卷的奥义卷轴", "icon": "scroll", "count": -1, "usable": false, "shortcut": "", "new": true,
+		{"name": "龙卷的奥义卷轴", "icon": "scroll", "count": -1, "usable": false, "shortcut": "", "new": true, "ornate": true,
 			"desc": ["龙卷斩的奥义卷轴。", "打开后可浏览详情。"], "source": "B @ 0:20"},
-		{"name": "升剑的奥义卷轴", "icon": "scroll", "count": -1, "usable": false, "shortcut": "", "new": true,
+		{"name": "升剑的奥义卷轴", "icon": "scroll", "count": -1, "usable": false, "shortcut": "", "new": true, "ornate": true,
 			"desc": ["跳劈的奥义卷轴。", "打开后可浏览详情。"], "source": "B @ 0:19"},
-		{"name": "魔导水晶", "icon": "crystal_green", "count": 49, "usable": false, "shortcut": "", "new": true, "new_dim": true,
+		{"name": "魔导水晶", "icon": "crystal_green", "count": 49, "usable": false, "shortcut": "", "new": true, "new_dim": true, "ornate": true,
 			"desc": ["填充了魔力的石头，原本的用途是让魔导师将其打碎后补充魔力用。", "嘉隆持续使用魔法的必需品。"], "source": "B @ 0:18"},
 	]
 

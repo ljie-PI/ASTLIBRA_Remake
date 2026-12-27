@@ -62,7 +62,9 @@ const ITEM_SIDE_RECT := Rect2(1344.0, 217.0, 356.0, 455.0)
 const ITEM_BAR_A_RECT := Rect2(1378.0, 541.0, 290.0, 42.0)
 const ITEM_BAR_B_RECT := Rect2(1378.0, 594.0, 290.0, 42.0)
 const DETAIL_RECT := Rect2(490.0, 708.0, 1224.0, 172.0)
-const ITEM_DETAIL_ICON_RECT := Rect2(525.0, 728.0, 106.0, 132.0)
+## Detail icon frame outer bounds including drop shadow (B @ 0:14.0: x 525..628, y 728..859).
+const ITEM_DETAIL_ICON_RECT := Rect2(525.0, 728.0, 104.0, 132.0)
+const ITEM_DETAIL_ICON_INNER := Rect2(535.0, 738.0, 84.0, 112.0)
 ## Only the first ten category icons could be identified in B @ 0:17; the other two stay empty.
 const ITEM_CATEGORY_GLYPHS: Array[String] = ["leaf", "bow", "potion", "cake", "paper", "book", "slab", "bone", "gift", "fruit"]
 
@@ -1025,6 +1027,229 @@ static func _draw_detail_fill(ci: CanvasItem, r: Rect2) -> void:
 	_draw_color_mesh(ci, r.position.x, r.position.y, xs, ys, rows)
 
 
+## Draws a pixel-exact knot mesh: each knot pixel (xs[i], ys[j]) is flat-filled with rows[j][i],
+## and every gap between knots (dx > 1 or dy > 1) is linearly interpolated across integer pixel
+## centres. Avoids the half-pixel blending that _draw_color_mesh causes on 1 px-spaced knots.
+static func _draw_pixel_knot_mesh(ci: CanvasItem, xs: Array[float], ys: Array[float], rows: Array) -> void:
+	var nx: int = xs.size()
+	var ny: int = ys.size()
+	for j: int in range(ny):
+		var row_a: Array = rows[j]
+		var y0: float = ys[j]
+		for i: int in range(nx):
+			ci.draw_rect(Rect2(xs[i], y0, 1.0, 1.0), row_a[i], true)
+		for i: int in range(nx - 1):
+			var dx: float = xs[i + 1] - xs[i]
+			if dx <= 1.0:
+				continue
+			var c0: Color = row_a[i]
+			var c1: Color = row_a[i + 1]
+			var va: Color = c0.lerp(c1, 0.5 / dx)
+			var vb: Color = c0.lerp(c1, (dx - 0.5) / dx)
+			_draw_hgradient(ci, Rect2(xs[i] + 1.0, y0, dx - 1.0, 1.0), va, vb)
+	for j: int in range(ny - 1):
+		var dy: float = ys[j + 1] - ys[j]
+		if dy <= 1.0:
+			continue
+		var row_a: Array = rows[j]
+		var row_b: Array = rows[j + 1]
+		var y_start: float = ys[j] + 1.0
+		var h: float = dy - 1.0
+		var v0: float = 0.5 / dy
+		var v1: float = (dy - 0.5) / dy
+		for i: int in range(nx):
+			var c0: Color = row_a[i]
+			var c1: Color = row_b[i]
+			_draw_vgradient(ci, Rect2(xs[i], y_start, 1.0, h), c0.lerp(c1, v0), c0.lerp(c1, v1))
+		for i: int in range(nx - 1):
+			var dx: float = xs[i + 1] - xs[i]
+			if dx <= 1.0:
+				continue
+			var u0: float = 0.5 / dx
+			var u1: float = (dx - 0.5) / dx
+			var c00: Color = row_a[i]
+			var c10: Color = row_a[i + 1]
+			var c01: Color = row_b[i]
+			var c11: Color = row_b[i + 1]
+			var tl: Color = c00.lerp(c10, u0).lerp(c01.lerp(c11, u0), v0)
+			var tr: Color = c00.lerp(c10, u1).lerp(c01.lerp(c11, u1), v0)
+			var br: Color = c00.lerp(c10, u1).lerp(c01.lerp(c11, u1), v1)
+			var bl: Color = c00.lerp(c10, u0).lerp(c01.lerp(c11, u0), v1)
+			_draw_gradient(ci, Rect2(xs[i] + 1.0, y_start, dx - 1.0, h), tl, tr, br, bl)
+
+
+static var _item_plain_mesh_cache: Array = []
+
+const ITEM_PLAIN_XS: Array[float] = [
+	525.0, 526.0, 527.0, 528.0, 529.0, 530.0, 531.0, 532.0, 533.0,
+	535.0, 550.0, 560.0, 585.0, 610.0,
+	617.0, 618.0, 619.0, 620.0, 621.0, 622.0, 623.0, 624.0, 625.0, 626.0, 627.0, 628.0,
+]
+const ITEM_PLAIN_YS: Array[float] = [
+	728.0, 729.0, 730.0, 731.0, 732.0, 733.0, 734.0, 735.0, 736.0,
+	738.0, 750.0, 768.0, 798.0, 828.0, 846.0,
+	848.0, 849.0, 850.0, 851.0, 852.0, 853.0, 854.0, 855.0, 856.0, 857.0, 858.0, 859.0,
+]
+
+
+## Plain detail icon frame (26 x 27 measured knots). Border band (x <= 533, x >= 617, y <= 736,
+## y >= 848) comes from B @ 0:14.0 (except (560, 848..851) taken from B @ 0:10.25 / 0:14.50 to avoid
+## the arrow fletching shadow); interior knots come from B @ 0:17.75 with (535,738), (535,750),
+## (585,768) from B @ 0:14.0 and (585,798) interpolated as 22293c.
+static func _item_plain_mesh_rows() -> Array:
+	if _item_plain_mesh_cache.is_empty():
+		_item_plain_mesh_cache = _px_table(
+			"071131 0b1326 0a1225 0c1122 0c1122 0d1221 0e1322 141726 131625 0f121f 151825 161924 181d2a 1c2130 1a2232 192131 182030 161e2c 151d2b 171f2d 121a28 0b131f 010915 09111d 0c1420 0d1629 / "
+			+ "071131 0b1326 0b1326 0e1324 101526 0e1322 0e1322 141726 131625 101320 131623 131621 151a27 191e2d 182030 171f2f 171f2f 151d2b 131b29 131b29 111927 0a121e 020a16 070f1b 09111d 091225 / "
+			+ "061030 0b1326 0e1629 121728 111627 101524 0e1322 101322 101322 101320 101320 10131e 121726 171c2b 151d2d 161e2e 161e2e 151d2b 121a28 111927 101826 09111d 070f1b 030b17 040c18 081124 / "
+			+ "050f2f 0a1225 0e1629 131829 121728 101524 0e1322 0d101f 0d101f 0e111e 101320 121520 121726 151a29 121a2a 131b2b 131b2b 151d2b 101826 101826 101826 0e1622 0c1420 050d19 050d19 071023 / "
+			+ "081330 0b1323 0f1727 141928 111625 0e1320 0c111e 0d101d 0d101d 0c0f1a 0e111e 0e111e 101522 121726 111929 101828 101828 0f1725 111927 101826 131b29 131b27 121a26 0a121e 040c18 030c1f / "
+			+ "091431 0e1626 0f1727 121726 101524 0c111e 0b101d 0d101d 0d101d 090c17 0d101d 0e111e 0d121f 101524 101828 101828 0f1727 0e1624 111927 131b29 161e2c 161e2a 121a26 0c1420 070f1b 020b1e / "
+			+ "0c1734 101828 0f1727 111625 0d1221 0b101d 0c111e 0e111e 0e111e 121520 141724 151825 171c2b 1a1f2e 182030 182030 171f2f 121a28 121a28 18202e 19212f 161e2a 101824 0e1622 09111d 00091c / "
+			+ "0e1936 111929 0f1727 0e1322 0c1120 0c111e 0c111e 121522 131623 141722 141724 161926 181d2c 1b202f 192131 182030 182030 18202e 171f2d 1a2230 1a2230 151d29 0b131f 050d19 020a16 00081b / "
+			+ "0d1a37 121724 0e1320 0f121d 0e111c 0e111c 0f121d 131621 141722 151823 131825 141926 181d2c 1b202f 192232 192232 182131 18212f 18212f 1d2531 1a222e 181d2a 0b101d 060c14 030911 000513 / "
+			+ "0d1a37 131825 121724 10131e 0e111c 0e111c 0e111c 131621 141722 151823 151825 151a27 181d2c 1c2132 192232 192232 182131 18212f 18212f 1d2531 1a222e 171c29 0c111e 070d15 020810 000412 / "
+			+ "101b38 151a27 121724 101320 0f121f 0e111e 0e111e 151825 151825 151825 131b29 181d2c 1a1f2e 1c2434 202334 1c2434 1d2535 1c2432 1c2432 1f2731 1d252f 181d28 0e131e 0a1018 030911 000412 / "
+			+ "13203d 181d2c 171c2b 131825 101522 0e1320 111623 171c29 171c29 181d2a 181d2c 191e32 1b2432 1f273a 202838 20283b 1f273a 202838 202838 252d3b 202836 1d202d 151825 0c0f1a 040712 000412 / "
+			+ "172441 1e2332 1c2130 151d2d 121a2a 111929 101828 192131 192131 1b2031 1c2437 1f2438 22293c 252d40 252d40 242d40 242d40 242d40 222b3e 2d3548 262e41 202532 171c29 0d131b 060c14 000513 / "
+			+ "202c4c 252a3b 202536 1c2437 192134 161e31 151d30 1f273a 1f273a 1f273a 232b3e 232b3e 262e41 2c3447 2c3349 2c3349 2c3349 2b3248 2b3248 353c52 2d344a 242738 191c2d 0f121f 060916 000415 / "
+			+ "253151 272f3f 242c3c 1e2735 1b2432 172030 172030 212939 212939 232b3e 242c3f 252d40 2b3346 2e374a 2c374c 2c374c 2c374c 2b3749 2b3749 323e50 2c384a 272c3b 181d2c 0e1320 050a17 000414 / "
+			+ "232f4f 283040 252d3d 202838 1d2535 182033 182033 21293c 232b3e 242c3f 262a41 252d3d 2b3248 2b364b 2a374e 2c374e 2c374e 2b3749 2c384a 323b4b 2c3545 282b38 1a1d2a 10131e 060914 000314 / "
+			+ "222e4e 272f3f 242c3c 1f2737 1a2232 171f32 171f32 21293c 232b3e 242c3f 262a41 252d3d 2b3248 2a354a 29364d 2b364d 2b364d 2b3749 2c384a 303949 293242 252835 171a27 10131e 060914 000314 / "
+			+ "212d4d 252d3d 232b3b 1e2639 1c2437 182030 182030 212939 232b3b 242c3c 242b41 242b41 2b3248 2a354a 2b364d 2b364b 2b364b 30394c 313a4d 2c3545 252e3e 21242f 131621 0e111c 080b16 000514 / "
+			+ "202c4c 242c3c 212939 1d2538 192134 171f2f 171f2f 212939 232b3b 242c3c 242b41 242b41 2b3248 2a354a 2a354c 2a354a 2a354a 30394c 30394c 293242 232c3c 1d202b 0f121d 0d101b 080b16 020716 / "
+			+ "1b2747 1f2737 1f2737 182033 161e31 161e2e 182030 1d2533 1f2735 212937 232b3e 212939 2a3245 2c3548 2e374a 2e3649 2e3649 313645 2d3241 262b38 1f2431 171a25 0c0f1a 0c1018 0b0f17 070c1b / "
+			+ "182444 1c2434 1c2434 182033 161e31 151d2d 161e2e 1c2432 1d2533 1e2634 1d2538 1e2636 242c3f 252e41 2d3649 2e3649 2e3649 2e3342 272c3b 1e2330 181d2a 151823 0b0e19 070b13 050911 040918 / "
+			+ "121e3e 161e2e 151d2d 151d30 161e31 182030 192131 1c2432 1c2432 1f2733 232635 202836 252d3d 273040 283040 28303e 272f3d 252a37 1f2431 181d28 141924 12161e 090d15 040810 00040c 00020f / "
+			+ "0b1737 101828 101828 131b2e 161e31 1a2232 1d2535 1d2533 1c2432 1d2531 212433 1f2735 232b3b 242d3d 212939 1e2634 1d2533 1a1f2c 171c29 121722 101520 0c1018 060a12 00040c 000109 00000a / "
+			+ "091537 0c1427 0e1629 111a2d 182134 1d2535 1d2535 1f2433 1a1f2e 1a1d2a 151823 161924 1a1d28 191e29 171c27 141924 121722 0f121d 0b0e19 080b16 070a15 04080e 00040a 000007 000004 00000a / "
+			+ "091537 0c1427 0e1629 10192c 151e31 192131 192131 151a29 111625 0f121f 0d101b 0e111c 10131e 101520 0d121d 0e131e 0c111c 070a15 020510 00030e 00030e 000309 000107 000007 000006 00000a / "
+			+ "0a1636 0d1629 0b1427 0e1626 121a2a 121a2a 111929 0c1120 070c1b 070a17 060914 060914 070a15 050a15 070b13 0b0f17 070b13 02030c 00010a 000006 000008 020108 010007 010005 000004 000008 / "
+			+ "0a1636 0d1629 0b1427 0a1222 0f1727 0e1626 0b1323 050a19 030817 020512 00020d 00020d 00030e 00030e 02060e 050911 00040c 01020b 000009 000008 000009 010007 000006 000004 000002 000008")
+	return _item_plain_mesh_cache
+
+
+## Corner ornament level maps of the ornate detail icon frame (B @ 0:17.75), generated with the
+## handoff 4.4 rule: warm (r - b > 6) & lum >= 55 -> 2 (gold), warm & lum < 55 -> 1 (dark gold),
+## non-warm & (max - min) <= 22 & lum >= 45 -> 3 (grey filigree), else 0. Straight ring segments
+## outside the corner flourishes are masked to 0 so the vector ring gradients stay crisp.
+const ITEM_ORNATE_TL_ORIGIN := Vector2(526.0, 729.0)
+const ITEM_ORNATE_TL_MAP: Array[String] = [
+	"0000000000000000000000000000000000000",
+	"0000000000000000000000000000000000000",
+	"0000000000000000000000000000000000000",
+	"0022222222220000000000000000000000000",
+	"0022112222210000000000000000000000000",
+	"0022000322221100000000000000000000000",
+	"0022300022222200000000000000000000000",
+	"0022220000330000000322333000000000000",
+	"0022223000033003000321000000000000000",
+	"0022220003003330003300000000000000000",
+	"0022210033300000030000000000000000000",
+	"0022000030330000000000000000000000000",
+	"0022000000030000000000000000000000000",
+	"0022000000300000000000000000000000000",
+	"0022000033000000000000000000000000000",
+	"0022210321000000000000000000000000000",
+	"0022220321000000000000000000000000000",
+	"0022300321000000000000000000000000000",
+	"0022000012300000000000000000000000000",
+	"0021001103300000000000000000000000000",
+	"0021002100300000000000000000000000000",
+	"0021002212000000000000000000000000000",
+	"0021002221000000000000000000000000000",
+	"0021002230000000000000000000000000000",
+	"0021002100000000000000000000000000000",
+	"0021003003000000000000000000000000000",
+	"0021003033000000000000000000000000000",
+	"0021002230000000000000000000000000000",
+	"0021002230000000000000000000000000000",
+	"0021003300000000000000000000000000000",
+	"0021003300000000000000000000000000000",
+]
+
+const ITEM_ORNATE_BR_ORIGIN := Vector2(594.0, 828.0)
+const ITEM_ORNATE_BR_MAP: Array[String] = [
+	"00000000000000000000000000300000000",
+	"00000000000000000000000000300000000",
+	"00000000000000000000000003300000000",
+	"00000000000000000000000003300000000",
+	"00000000000000000000000033300000000",
+	"00000000000000000000000033300000000",
+	"00000000000000000000000000300000000",
+	"00000000000000000000000000300000000",
+	"00000000000000000000000033223330000",
+	"00000000000000000000000033223330000",
+	"00000000000000000000003333003330000",
+	"00000000000000000000003333003330000",
+	"00000000000000000000000033333322000",
+	"00000000000000000000000033333322000",
+	"00000000000000000000000000333322000",
+	"00000000000000000000000003333322000",
+	"00000000000000000000000033000022000",
+	"00000000000000000000000333000022000",
+	"00000000000000000000003333000022000",
+	"00000000000000000000003333000022000",
+	"00000000000000333300333333333322000",
+	"00000000000000333303333333333322000",
+	"00000000333333330030033333002222000",
+	"00000000333333330000003333002222000",
+	"00000000000000000000002222330322000",
+	"00000000000000000000002222300022000",
+	"00000000000000000000000322220022000",
+	"00000000000000000000000022223322000",
+	"00000000000000000000002222222222100",
+	"00000000000000000000001111111111100",
+]
+
+
+static func _draw_level_map(ci: CanvasItem, origin: Vector2, map_rows: Array[String], palette: Array[Color]) -> void:
+	for ry: int in range(map_rows.size()):
+		var line: String = map_rows[ry]
+		for rx: int in range(line.length()):
+			var code: int = line.unicode_at(rx) - 48
+			if code <= 0 or code > palette.size():
+				continue
+			ci.draw_rect(Rect2(origin.x + float(rx), origin.y + float(ry), 1.0, 1.0), palette[code - 1], true)
+
+
+static func _draw_item_detail_frame(ci: CanvasItem, ornate: bool) -> void:
+	_draw_pixel_knot_mesh(ci, ITEM_PLAIN_XS, ITEM_PLAIN_YS, _item_plain_mesh_rows())
+	if not ornate:
+		return
+	# Dark-gold outer accent lines (B @ 0:17.75): top y 730, bottom y 857, left/right outer x 527 / 626.
+	_draw_stops(ci, true, 528.0, 730.0, 1.0, _parse_stops("0:2c281c 20:2e2a1e 50:2d2c1f 85:2f2e21 94:27281a 97:25281a"), 0.0, 98.0)
+	_draw_stops(ci, true, 528.0, 857.0, 1.0, _parse_stops("0:332e27 3:3a352e 10:2a261a 18:28271a 88:29281b 96:292517"), 0.0, 98.0)
+	_draw_vgradient(ci, Rect2(527.0, 731.0, 1.0, 17.0), _rgb(40, 46, 54), _rgb(41, 47, 55))
+	_draw_vgradient(ci, Rect2(626.0, 731.0, 1.0, 126.0), _rgb(32, 32, 25), _rgb(34, 34, 31))
+	# Outer bright gold ring: x 528..625, y 731..856.
+	_draw_hgradient(ci, Rect2(528.0, 731.0, 98.0, 1.0), _rgb(105, 101, 89), _rgb(106, 105, 92))
+	_draw_hgradient(ci, Rect2(528.0, 856.0, 98.0, 1.0), _rgb(104, 99, 92), _rgb(108, 107, 94))
+	_draw_vgradient(ci, Rect2(528.0, 731.0, 1.0, 126.0), _rgb(102, 102, 95), _rgb(108, 110, 107))
+	_draw_vgradient(ci, Rect2(625.0, 731.0, 1.0, 126.0), _rgb(108, 108, 101), _rgb(108, 108, 108))
+	# 3 px gap band between the outer bright ring and inner grey ring.
+	_draw_hgradient(ci, Rect2(529.0, 732.0, 96.0, 1.0), _rgb(57, 56, 59), _rgb(57, 58, 63))
+	_draw_hgradient(ci, Rect2(529.0, 733.0, 96.0, 1.0), _rgb(19, 18, 21), _rgb(22, 23, 28))
+	_draw_hgradient(ci, Rect2(529.0, 734.0, 96.0, 1.0), _rgb(28, 26, 24), _rgb(33, 33, 33))
+	_draw_hgradient(ci, Rect2(529.0, 853.0, 96.0, 1.0), _rgb(35, 36, 39), _rgb(42, 43, 50))
+	_draw_hgradient(ci, Rect2(529.0, 854.0, 96.0, 1.0), _rgb(37, 36, 39), _rgb(43, 44, 51))
+	_draw_hgradient(ci, Rect2(529.0, 855.0, 96.0, 1.0), _rgb(66, 65, 68), _rgb(67, 68, 75))
+	_draw_vgradient(ci, Rect2(529.0, 732.0, 1.0, 124.0), _rgb(47, 47, 40), _rgb(52, 54, 51))
+	_draw_vgradient(ci, Rect2(530.0, 733.0, 1.0, 122.0), _rgb(16, 20, 26), _rgb(25, 30, 43))
+	_draw_vgradient(ci, Rect2(531.0, 734.0, 1.0, 120.0), _rgb(20, 24, 30), _rgb(26, 31, 44))
+	_draw_vgradient(ci, Rect2(622.0, 734.0, 1.0, 120.0), _rgb(33, 37, 43), _rgb(54, 57, 68))
+	_draw_vgradient(ci, Rect2(623.0, 733.0, 1.0, 122.0), _rgb(30, 34, 40), _rgb(47, 50, 61))
+	_draw_vgradient(ci, Rect2(624.0, 732.0, 1.0, 124.0), _rgb(53, 53, 46), _rgb(58, 58, 58))
+	# Inner grey ring: interrupted at the TL and BR corner flourishes (B @ 0:17.75).
+	_draw_hgradient(ci, Rect2(540.0, 735.0, 82.0, 1.0), _rgb(80, 78, 76), _rgb(82, 82, 82))
+	_draw_hgradient(ci, Rect2(532.0, 852.0, 84.0, 1.0), _rgb(84, 85, 88), _rgb(91, 92, 99))
+	_draw_vgradient(ci, Rect2(532.0, 748.0, 1.0, 105.0), _rgb(81, 79, 80), _rgb(87, 88, 91))
+	_draw_vgradient(ci, Rect2(621.0, 735.0, 1.0, 104.0), _rgb(84, 88, 96), _rgb(87, 92, 105))
+	# Corner ornament level maps (TL & BR, B @ 0:17.75).
+	_draw_level_map(ci, ITEM_ORNATE_TL_ORIGIN, ITEM_ORNATE_TL_MAP, [_rgb(44, 41, 31), _rgb(90, 87, 76), _rgb(68, 70, 72)])
+	_draw_level_map(ci, ITEM_ORNATE_BR_ORIGIN, ITEM_ORNATE_BR_MAP, [_rgb(42, 41, 28), _rgb(97, 95, 82), _rgb(76, 82, 89)])
+
+
 ## Description panel shared by the items and Karon pages (B @ 0:17.5 / 1:55). It overlaps the window's
 ## bottom border and stops at a dark-gold right band; the window's own inner line stays visible to the
 ## right of it.
@@ -1033,6 +1258,25 @@ func _draw_detail_panel(ci: CanvasItem, r: Rect2) -> void:
 	var fill_t: float = r.position.y + 4.0
 	var fill_b: float = r.end.y - 4.0
 	_draw_vgradient(ci, Rect2(fill_l, r.position.y - 20.0, r.size.x - 6.0, 20.0), Color(0.0, 0.0, 0.0, 0.0), Color(0.0, 0.0, 0.0, 0.35))
+	# Outer black rim around all four sides (B @ 0:17.75 / 1:55: left x 486..489, top y 705..707,
+	# bottom y 880..882, right x 1715..1718; outer grey feathering is omitted as a known difference).
+	var rim := Color(0.0, 0.0, 0.0, 1.0)
+	ci.draw_rect(Rect2(r.position.x - 4.0, r.position.y + 3.0, 4.0, r.size.y - 5.0), rim, true)
+	ci.draw_rect(Rect2(r.position.x - 3.0, r.position.y + 2.0, 3.0, 1.0), rim, true)
+	ci.draw_rect(Rect2(r.position.x - 2.0, r.position.y, 2.0, 2.0), rim, true)
+	ci.draw_rect(Rect2(r.position.x - 3.0, r.end.y - 2.0, 3.0, 1.0), rim, true)
+	ci.draw_rect(Rect2(r.position.x - 2.0, r.end.y - 1.0, 2.0, 2.0), rim, true)
+	ci.draw_rect(Rect2(r.end.x + 1.0, r.position.y + 2.0, 4.0, r.size.y - 4.0), rim, true)
+	ci.draw_rect(Rect2(r.end.x + 1.0, r.position.y + 1.0, 3.0, 1.0), rim, true)
+	ci.draw_rect(Rect2(r.end.x + 1.0, r.position.y, 2.0, 1.0), rim, true)
+	ci.draw_rect(Rect2(r.end.x + 1.0, r.end.y - 2.0, 3.0, 1.0), rim, true)
+	ci.draw_rect(Rect2(r.end.x + 1.0, r.end.y - 1.0, 2.0, 1.0), rim, true)
+	ci.draw_rect(Rect2(r.position.x + 3.0, r.position.y - 3.0, r.size.x - 5.0, 1.0), rim, true)
+	ci.draw_rect(Rect2(r.position.x, r.position.y - 2.0, r.size.x + 1.0, 1.0), rim, true)
+	ci.draw_rect(Rect2(r.position.x - 1.0, r.position.y - 1.0, r.size.x + 3.0, 1.0), rim, true)
+	ci.draw_rect(Rect2(r.position.x - 1.0, r.end.y, r.size.x + 3.0, 1.0), rim, true)
+	ci.draw_rect(Rect2(r.position.x, r.end.y + 1.0, r.size.x + 1.0, 1.0), rim, true)
+	ci.draw_rect(Rect2(r.position.x + 4.0, r.end.y + 2.0, r.size.x - 5.0, 1.0), rim, true)
 	# Fill: measured colour grid (B @ 0:17.5, where the panel is empty): navy at the top left fading to
 	# near-black at the right.
 	_draw_detail_fill(ci, r)
@@ -1179,15 +1423,23 @@ func _draw_items_page(ci: CanvasItem) -> void:
 	_draw_detail_panel(ci, DETAIL_RECT)
 	if not has_entry:
 		return
-	var icon_rect: Rect2 = ITEM_DETAIL_ICON_RECT
-	ci.draw_rect(icon_rect, _rgb(15, 23, 42), true)
-	ci.draw_rect(icon_rect, _rgb(27, 32, 47), false, 1.0)
-	UiTheme.draw_item_icon(ci, icon_rect.grow(-8.0), str(entry.get("icon", "")))
-	UiTheme.draw_text(ci, Vector2(665.0, 753.0), str(entry.get("name", "")), 23, UiTheme.TEXT)
-	ci.draw_line(Vector2(665.0, 768.0), Vector2(1605.0, 768.0), _rgb(215, 215, 215), 1.0, false)
+	_draw_item_detail_frame(ci, bool(entry.get("ornate", false)))
+	UiTheme.draw_item_icon(ci, ITEM_DETAIL_ICON_INNER, str(entry.get("icon", "")))
+	# Name, horizontal rule, and description (B @ 0:10.25 / 0:14.0 / 0:17.75 / 0:19.0).
+	UiTheme.draw_text(ci, Vector2(666.0, 753.0), str(entry.get("name", "")), 24, _rgb(233, 228, 206))
+	ci.draw_rect(Rect2(666.0, 767.0, 1.0, 1.0), _rgb(56, 69, 96), true)
+	ci.draw_rect(Rect2(667.0, 767.0, 962.0, 1.0), _rgb(238, 236, 240, 0.36), true)
+	ci.draw_rect(Rect2(1629.0, 767.0, 1.0, 1.0), _rgb(238, 236, 240, 0.29), true)
+	ci.draw_rect(Rect2(666.0, 768.0, 1.0, 1.0), _rgb(186, 195, 200), true)
+	ci.draw_rect(Rect2(667.0, 768.0, 1.0, 1.0), _rgb(221, 230, 235), true)
+	ci.draw_rect(Rect2(668.0, 768.0, 962.0, 1.0), _rgb(237, 228, 201), true)
+	ci.draw_rect(Rect2(666.0, 769.0, 1.0, 1.0), _rgb(31, 40, 45), true)
+	ci.draw_rect(Rect2(667.0, 769.0, 1.0, 1.0), _rgb(28, 37, 42), true)
+	ci.draw_rect(Rect2(668.0, 769.0, 962.0, 1.0), _rgb(11, 2, 0), true)
+	ci.draw_rect(Rect2(668.0, 770.0, 962.0, 1.0), _rgb(0, 4, 22, 0.44), true)
 	var desc: Array = entry.get("desc", [])
 	for i: int in range(mini(2, desc.size())):
-		UiTheme.draw_text(ci, Vector2(665.0, 811.0 + 35.0 * float(i)), str(desc[i]), 21, UiTheme.TEXT)
+		UiTheme.draw_text(ci, Vector2(666.0, 807.0 + 39.0 * float(i)), str(desc[i]), 24, _rgb(251, 254, 255))
 	_draw_source_tag(ci, 1700.0, 753.0, str(entry.get("source", "")))
 
 
